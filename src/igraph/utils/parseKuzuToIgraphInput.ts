@@ -1,4 +1,7 @@
 import type { KuzuToIgraphParseResult } from "../types";
+import type { IgraphWorkerCompactTopology } from "../workers/types";
+
+import { computeTopologyFingerprintFromInput } from "./graphFingerprint";
 
 import type { GraphEdge, GraphNode } from "~/features/visualizer/types";
 
@@ -109,4 +112,93 @@ export function parseKuzuToIgraphInput(
     IgraphToKuzuMap: IgraphToKuzu,
     nodesMap,
   };
+}
+
+export function displayLabelForNode(node: GraphNode): string {
+  return `${String(node._primaryKeyValue)} (${node.tableName})`;
+}
+
+export function toCompactTopology(
+  nodes: GraphNode[],
+  edges: GraphEdge[],
+  directed: boolean
+): IgraphWorkerCompactTopology {
+  const parse = parseKuzuToIgraphInput(nodes, edges, directed);
+  const nodeCount = parse.IgraphInput.nodes;
+  const nodeIds = new Array<string>(nodeCount);
+  const labels = new Array<string>(nodeCount);
+  const primaryKeyValues = new Array<string>(nodeCount);
+  const tableNames = new Array<string>(nodeCount);
+
+  for (const [kuzuId, igraphId] of parse.KuzuToIgraphMap) {
+    nodeIds[igraphId] = kuzuId;
+    const node = parse.nodesMap.get(kuzuId);
+    const pk = node ? String(node._primaryKeyValue) : kuzuId;
+    const table = node?.tableName ?? "";
+    primaryKeyValues[igraphId] = pk;
+    tableNames[igraphId] = table;
+    labels[igraphId] = node ? displayLabelForNode(node) : `${pk} (${table})`;
+  }
+
+  return {
+    nodeIds,
+    labels,
+    primaryKeyValues,
+    tableNames,
+    src: parse.IgraphInput.src,
+    dst: parse.IgraphInput.dst,
+    weight:
+      parse.IgraphInput.weight instanceof Float64Array
+        ? parse.IgraphInput.weight
+        : parse.IgraphInput.weight
+          ? Float64Array.from(parse.IgraphInput.weight)
+          : undefined,
+    directed,
+    topologyVersion: computeTopologyFingerprintFromInput(parse.IgraphInput),
+  };
+}
+
+export function parseFromCompact(
+  compact: IgraphWorkerCompactTopology,
+  directed: boolean
+): KuzuToIgraphParseResult {
+  const n = compact.nodeIds.length;
+  const KuzuToIgraph = new Map<string, number>();
+  const IgraphToKuzu = new Map<number, string>();
+  const nodesMap = new Map<string, GraphNode>();
+
+  for (let i = 0; i < n; i++) {
+    const id = compact.nodeIds[i];
+    KuzuToIgraph.set(id, i);
+    IgraphToKuzu.set(i, id);
+    nodesMap.set(id, {
+      id,
+      _primaryKey: "",
+      _primaryKeyValue: compact.primaryKeyValues[i] ?? compact.labels[i] ?? id,
+      tableName: compact.tableNames[i] ?? "",
+    });
+  }
+
+  return {
+    IgraphInput: {
+      nodes: n,
+      src: compact.src,
+      dst: compact.dst,
+      directed,
+      weight: compact.weight,
+    },
+    KuzuToIgraphMap: KuzuToIgraph,
+    IgraphToKuzuMap: IgraphToKuzu,
+    nodesMap,
+  };
+}
+
+export function compactTransferList(
+  compact: IgraphWorkerCompactTopology
+): Transferable[] {
+  const list: Transferable[] = [compact.src.buffer, compact.dst.buffer];
+  if (compact.weight) {
+    list.push(compact.weight.buffer);
+  }
+  return list;
 }

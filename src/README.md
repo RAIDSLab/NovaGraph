@@ -49,6 +49,8 @@ MainController -> IgraphController
 
 IgraphController -> igraph WASM
 
+The worker receives topology TypedArrays (`nodeIds` plus `src`/`dst`), not node attributes. Store still passes a full snapshot into `notifyIgraphGraphChanged`.
+
 Notes:
 - `db.snapshotGraphState()` feeds `IgraphController` to rebuild WASM graph state as needed.
 - Direction flag comes from `db.getGraphDirection()`; algorithms that require directed graphs enforce it in `IgraphController`.

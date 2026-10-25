@@ -47,6 +47,11 @@ import {
   type IgraphWorkerRunAlgorithmResponse,
   type WorkerBenchmarkTiming,
 } from "./benchmark-timing";
+import {
+  compactTransferList,
+  toCompactTopology,
+} from "./utils/parseKuzuToIgraphInput";
+import { createSyncCoalescer, type SyncCoalescer } from "./utils/syncCoalescer";
 
 import type {
   EdgeSchema,
@@ -80,12 +85,15 @@ export class IgraphController {
   /** Epoch bumps on graph invalidation; stale sync results are ignored. */
   private _graphEpoch = 0;
   private _syncedGraphVersion: string | null = null;
-  private _syncInFlight: Promise<string | null> | null = null;
+  private _syncCoalescer: SyncCoalescer<IgraphWorkerGraphSnapshot>;
   private _lastBenchmarkTiming: BenchmarkTimingBuckets | null = null;
 
   constructor(getKuzuData: GraphSnapshotSource, getDirection: () => boolean) {
     this._getDirection = getDirection;
     this._getKuzuData = getKuzuData;
+    this._syncCoalescer = createSyncCoalescer({
+      run: (snapshot) => this.syncGraph(snapshot),
+    });
   }
 
   static toWorkerSnapshot(snapshot: {
@@ -109,8 +117,9 @@ export class IgraphController {
   }
 
   /**
-   * Push the current graph into the igraph worker (parse + WASM rebuild).
+   * Push the current graph into the igraph worker (compact topology + WASM rebuild).
    * Prefer passing `graphSnapshot` from the visualizer store to avoid an extra Kuzu copy.
+   * Object snapshots are compacted here; TypedArray buffers are transferred to the worker.
    */
   async syncGraph(graphSnapshot?: IgraphWorkerGraphSnapshot): Promise<string> {
     await this.initIgraph();
@@ -122,10 +131,13 @@ export class IgraphController {
         await this._getKuzuData()
       ) as IgraphWorkerGraphSnapshot);
 
-    const result = (await this._sendMessage("syncGraph", {
-      directed,
-      graphSnapshot: snapshot,
-    })) as IgraphWorkerSyncGraphResult;
+    const compact = toCompactTopology(snapshot.nodes, snapshot.edges, directed);
+
+    const result = (await this._sendMessage(
+      "syncGraph",
+      { directed, compact },
+      compactTransferList(compact)
+    )) as IgraphWorkerSyncGraphResult;
 
     if (epoch !== this._graphEpoch) {
       throw new Error("Graph sync was superseded by a newer graph change");
@@ -147,35 +159,14 @@ export class IgraphController {
   private async _scheduleSync(
     graphSnapshot?: IgraphWorkerGraphSnapshot
   ): Promise<string | null> {
-    if (this._syncInFlight) {
-      return this._syncInFlight;
-    }
-
-    const task = (async () => {
-      try {
-        return await this.syncGraph(graphSnapshot);
-      } catch (error) {
-        if (
-          error instanceof Error &&
-          error.message.includes("superseded by a newer graph change")
-        ) {
-          return null;
-        }
-        throw error;
-      } finally {
-        this._syncInFlight = null;
-      }
-    })();
-
-    this._syncInFlight = task;
-    return task;
+    return this._syncCoalescer.schedule(graphSnapshot);
   }
 
   private async _ensureGraphSyncedForRun(): Promise<string> {
     const epoch = this._graphEpoch;
 
-    if (this._syncInFlight) {
-      await this._syncInFlight;
+    if (this._syncCoalescer.isInFlight()) {
+      await this._scheduleSync();
     }
 
     if (epoch !== this._graphEpoch) {
@@ -212,7 +203,8 @@ export class IgraphController {
 
   private async _sendMessage<T extends IgraphWorkerMessageType>(
     type: T,
-    data: IgraphWorkerMessageData[T]
+    data: IgraphWorkerMessageData[T],
+    transfer?: Transferable[]
   ): Promise<unknown> {
     this.checkInitialization();
     const worker = this._worker;
@@ -222,7 +214,12 @@ export class IgraphController {
     return new Promise((resolve, reject) => {
       const id = this._messageId++;
       this._pendingRequests.set(id, { resolve, reject });
-      worker.postMessage({ id, type, data } as IgraphWorkerMessage<T>);
+      const message = { id, type, data } as IgraphWorkerMessage<T>;
+      if (transfer?.length) {
+        worker.postMessage(message, transfer);
+      } else {
+        worker.postMessage(message);
+      }
 
       setTimeout(() => {
         if (this._pendingRequests.has(id)) {
@@ -365,13 +362,12 @@ export class IgraphController {
     try {
       return (await this._invokeRunAlgorithm(runPayload)) as TResult;
     } catch (error) {
-      const message =
-        error instanceof Error ? error.message : String(error);
+      const message = error instanceof Error ? error.message : String(error);
       if (!message.includes("out of sync")) {
         throw error;
       }
 
-      // Worker lost cache (e.g. after dispose/recreate); resync once with full snapshot.
+      // Worker lost cache (e.g. after dispose/recreate); resync once with compact topology.
       this.invalidateGraphSync();
       const snapshot = IgraphController.toWorkerSnapshot(
         await this._getKuzuData()
@@ -380,7 +376,6 @@ export class IgraphController {
       return (await this._invokeRunAlgorithm({
         ...runPayload,
         graphVersion,
-        graphSnapshot: snapshot,
       })) as TResult;
     }
   }

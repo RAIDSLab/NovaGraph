@@ -1,7 +1,4 @@
-import type { KuzuToIgraphParseResult } from "../types";
-import { parseKuzuToIgraphInput } from "./parseKuzuToIgraphInput";
-
-import type { GraphEdge, GraphNode } from "~/features/visualizer/types";
+import type { IgraphInput, KuzuToIgraphParseResult } from "../types";
 
 const FNV32_OFFSET_BASIS = 0x811c9dc5;
 const FNV32_PRIME = 0x01000193;
@@ -18,32 +15,39 @@ const hashFloat64 = (hash: number, value: number): number => {
   return next;
 };
 
-export const computeGraphFingerprint = (
-  parseResult: KuzuToIgraphParseResult
+/** Topology only: |V| + edge endpoints + weights. Does not include directedness. */
+export const computeTopologyFingerprint = (
+  src: Int32Array,
+  dst: Int32Array,
+  weight: Float64Array | Float32Array | undefined,
+  nodeCount: number
 ): string => {
-  const input = parseResult.IgraphInput;
   let hash = FNV32_OFFSET_BASIS;
 
-  hash = fnvUpdate(hash, input.nodes);
-  hash = fnvUpdate(hash, input.directed ? 1 : 0);
-  hash = fnvUpdate(hash, input.src.length);
+  hash = fnvUpdate(hash, nodeCount);
+  hash = fnvUpdate(hash, src.length);
 
-  for (let i = 0; i < input.src.length; i++) {
-    hash = fnvUpdate(hash, input.src[i]);
-    hash = fnvUpdate(hash, input.dst[i]);
-    if (input.weight) {
-      hash = hashFloat64(hash, input.weight[i] ?? 0);
+  for (let i = 0; i < src.length; i++) {
+    hash = fnvUpdate(hash, src[i]);
+    hash = fnvUpdate(hash, dst[i]);
+    if (weight) {
+      hash = hashFloat64(hash, weight[i] ?? 0);
     }
   }
 
   return hash.toString(16);
 };
 
-export const computeSnapshotGraphVersion = (
-  nodes: GraphNode[],
-  edges: GraphEdge[],
-  directed: boolean
+export const computeTopologyFingerprintFromInput = (
+  input: Pick<IgraphInput, "nodes" | "src" | "dst" | "weight">
+): string =>
+  computeTopologyFingerprint(input.src, input.dst, input.weight, input.nodes);
+
+/** @deprecated Prefer topology fingerprint; directedness is tracked separately. */
+export const computeGraphFingerprint = (
+  parseResult: KuzuToIgraphParseResult
 ): string => {
-  const parseResult = parseKuzuToIgraphInput(nodes, edges, directed);
-  return computeGraphFingerprint(parseResult);
+  const input = parseResult.IgraphInput;
+  const topology = computeTopologyFingerprintFromInput(input);
+  return `${topology}:${input.directed ? "d" : "u"}`;
 };

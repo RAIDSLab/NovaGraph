@@ -46,6 +46,19 @@ export type IgraphWorkerGraphSnapshot = {
   edgeTables: EdgeSchema[];
 };
 
+/** Topology-only payload posted to the igraph worker (no node/edge attributes). */
+export type IgraphWorkerCompactTopology = {
+  nodeIds: string[];
+  labels: string[];
+  primaryKeyValues: string[];
+  tableNames: string[];
+  src: Int32Array;
+  dst: Int32Array;
+  weight?: Float64Array;
+  directed: boolean;
+  topologyVersion: string;
+};
+
 export type IgraphWorkerMessageType =
   | "init"
   | "syncGraph"
@@ -54,7 +67,7 @@ export type IgraphWorkerMessageType =
 
 export type IgraphWorkerSyncGraphPayload = {
   directed: boolean;
-  graphSnapshot: IgraphWorkerGraphSnapshot;
+  compact: IgraphWorkerCompactTopology;
 };
 
 export type IgraphWorkerRunAlgorithmPayload = {
@@ -63,10 +76,10 @@ export type IgraphWorkerRunAlgorithmPayload = {
   directed: boolean;
   forceUndirected?: boolean;
   forceDirected?: boolean;
-  /** When set and matches the worker's prepared graph, snapshot is not required. */
+  /** Topology version; when it matches the worker cache, compact is not required. */
   graphVersion?: string;
-  /** Full snapshot when version is absent or the worker has no cached graph. */
-  graphSnapshot?: IgraphWorkerGraphSnapshot;
+  /** Compact topology when version is absent or the worker has no cached graph. */
+  compact?: IgraphWorkerCompactTopology;
 };
 
 export type IgraphWorkerSyncGraphResult = {

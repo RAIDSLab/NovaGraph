@@ -1,9 +1,9 @@
 ## IgraphController.ts — Role, Structure, Data Flow, Extensibility
 
 - Role: Bridge between Kuzu graph state and WASM (C++ igraph). It:
-  - Initializes and holds the WASM module
-  - Transforms Kuzu snapshots into dense arrays for WASM
-  - Rebuilds the global graph state in WASM on-demand
+  - Initializes an igraph Web Worker (WASM lives in the worker)
+  - Compacts Store snapshots into topology arrays (`nodeIds` + `src`/`dst` TypedArrays) and transfers them
+  - Caches parse/ID maps and WASM graph by topology version; directedness is tracked separately
   - Exposes graph algorithms with type-safe results
 
 ### Folder structure (`src/igraph/`)
@@ -26,9 +26,9 @@ igraph/
   - `initIgraph()`: loads WASM module via `createModule()`
   - `getIgraphModule()`: returns module or `null`
 - Data preparation
-  - `_prepareGraphData()`: reads Kuzu snapshot + uses `parseKuzuToIgraphInput`
-  - Calls `cleanupGraph()` then `create_graph_from_kuzu_to_igraph(...)` in WASM
-  - `_prepareGraphDataWithoutDirection()`: converts to undirected for specific algos
+  - `syncGraph(snapshot)`: `toCompactTopology` on the main thread, `postMessage` Transferable buffers
+  - Worker caches compact + parseResult; `runAlgorithm` sends `graphVersion` only
+  - WASM rebuilds only on topology change or directedness mismatch (`forceUndirected`)
 - Safety
   - `checkInitialization()`: ensure WASM is ready
   - `_assertsDirected()`: guard for directed-only algorithms
@@ -37,16 +37,14 @@ igraph/
 
 ### Data flow (high-level)
 
-Kuzu snapshotGraphState -> IgraphController
-IgraphController -> parseKuzuToIgraphInput
-parseKuzuToIgraphInput -> cleanupGraph()
-cleanupGraph() -> create_graph_from_kuzu_to_igraph(...)
-create_graph_from_kuzu_to_igraph(...) -> Algorithm call (WASM)
-Algorithm call (WASM) -> Typed result
+VisualizerStore snapshot -> IgraphController.syncGraph
+IgraphController -> compact topology (Transferable) -> igraph Worker
+Worker caches parseResult + topologyVersion
+runAlgorithm(graphVersion) -> WASM (rebuild only on miss) -> Typed result
 
 Notes:
-- Some algorithms require directed graphs; others temporarily coerce to undirected for computation.
-- Rebuilding happens before each algorithm call to reflect current DB state.
+- Some algorithms require directed graphs; others temporarily coerce to undirected for computation (`forceUndirected`). That does not change `topologyVersion`.
+- Store still passes a full snapshot into `notifyIgraphGraphChanged`; the worker never receives node/edge attributes.
 
 ### Add a new algorithm (TypeScript side)
 1. Bindings/types
@@ -60,8 +58,8 @@ Notes:
 3. Controller method
    - Add a method to `IgraphController` that:
      - `checkInitialization()`
-     - Prepares graph data via `_prepareGraphData()` or `_prepareGraphDataWithoutDirection()`
-     - Delegates to your wrapper and returns the result
+     - Delegate via `_runAlgorithm("yourName", args)` (worker prepares the graph)
+     - Returns the typed wrapper result
 
 For WASM-side algorithm guidance, see `../wasm/README.md`.
 

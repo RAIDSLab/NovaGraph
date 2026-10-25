@@ -4,6 +4,7 @@
 #include "igraph_wrappers.h"
 #include <emscripten/val.h>
 #include <emscripten/bind.h>
+#include <cstdint>
 #include <vector>
 #include <string>
 #include <sstream>
@@ -70,5 +71,19 @@ val eulerian_path(void);
 val eulerian_circuit(void);
 val missing_edge_prediction_default_values(void);
 val missing_edge_prediction(int numSamples, int numBins);
+
+void create_graph_from_kuzu_to_igraph(
+    igraph_integer_t nodes,
+    val src_js,
+    val dst_js,
+    igraph_bool_t directed,
+    val weight_js);
+void create_graph_from_ptrs(
+    igraph_integer_t nodes,
+    uintptr_t src_ptr,
+    uintptr_t dst_ptr,
+    int edge_count,
+    igraph_bool_t directed,
+    uintptr_t weight_ptr);
 
 #endif
