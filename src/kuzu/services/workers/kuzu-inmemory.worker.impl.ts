@@ -6,7 +6,10 @@
 // @ts-ignore
 import kuzu from "kuzu-wasm/sync";
 
-import { snapshotGraphState } from "../../helpers/KuzuQueryExecutor";
+import {
+  snapshotForRefresh,
+  snapshotGraphState,
+} from "../../helpers/KuzuQueryExecutor";
 import { queryResultColorMapExtraction } from "../../helpers/KuzuQueryResultExtractor";
 import { capQueryRows, withTruncationNote } from "../../helpers/cap-query-rows";
 
@@ -305,7 +308,7 @@ self.onmessage = async (e: MessageEvent<WorkerMessage>) => {
           currentResult.close();
         }
 
-        const graphState = snapshotGraphState(connection);
+        const graphState = snapshotForRefresh(connection, data.graphRefresh);
         const errorMessages = failedQueries
           .map((queryResult) => queryResult?.message)
           .filter((msg): msg is string => Boolean(msg && msg.trim()));
@@ -323,9 +326,7 @@ self.onmessage = async (e: MessageEvent<WorkerMessage>) => {
           data: {
             success: allSuccess,
             message: withTruncationNote(
-              allSuccess
-                ? "All queries succeeded"
-                : failureMessage,
+              allSuccess ? "All queries succeeded" : failureMessage,
               truncated,
               truncatedTotal
             ),

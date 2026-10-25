@@ -7,6 +7,7 @@ import {
 } from "mobx";
 import { toast } from "sonner";
 
+import { shouldDeferIgraphSync } from "./scale-budget";
 import {
   isAlgorithmVisualizationResult,
   isEdgeSchema,
@@ -171,29 +172,38 @@ export default class VisualizerStore {
     await this.controller.initSystem();
 
     // Set up recovery callback for persistent async mode to auto-refresh database list
-    if (this.controller.db && typeof (this.controller.db as any).setRecoveryCallback === 'function') {
-      (this.controller.db as any).setRecoveryCallback((info: {
-        failedDatabase: string;
-        switchedToDatabase: string;
-        reason: string;
-      }) => {
-        console.log(`[VisualizerStore] Database recovery: ${info.failedDatabase} -> ${info.switchedToDatabase}`);
-        // Show error notification after successfully connecting to the new database
-        toast.error(
-          `数据库错误: 从 "${info.failedDatabase}" 切换到 "${info.switchedToDatabase}"`,
-          {
-            description: info.reason,
-            duration: 7000,
-          }
-        );
-        // Refresh database list and current database when database is switched due to failure
-        this.refreshDatabaseList();
-      });
+    if (
+      this.controller.db &&
+      typeof (this.controller.db as any).setRecoveryCallback === "function"
+    ) {
+      (this.controller.db as any).setRecoveryCallback(
+        (info: {
+          failedDatabase: string;
+          switchedToDatabase: string;
+          reason: string;
+        }) => {
+          console.log(
+            `[VisualizerStore] Database recovery: ${info.failedDatabase} -> ${info.switchedToDatabase}`
+          );
+          // Show error notification after successfully connecting to the new database
+          toast.error(
+            `数据库错误: 从 "${info.failedDatabase}" 切换到 "${info.switchedToDatabase}"`,
+            {
+              description: info.reason,
+              duration: 7000,
+            }
+          );
+          // Refresh database list and current database when database is switched due to failure
+          this.refreshDatabaseList();
+        }
+      );
     }
-    
+
     // Also listen for custom events in case callback is not set
-    if (typeof window !== 'undefined') {
-      window.addEventListener('kuzu-database-switched', ((event: CustomEvent) => {
+    if (typeof window !== "undefined") {
+      window.addEventListener("kuzu-database-switched", ((
+        event: CustomEvent
+      ) => {
         const detail = event.detail as {
           failedDatabase: string;
           switchedToDatabase: string;
@@ -246,7 +256,8 @@ export default class VisualizerStore {
       if (currentDatabaseName) {
         this.database = {
           name: currentDatabaseName,
-          persistent: this.controller.db.isDatabasePersistent(currentDatabaseName),
+          persistent:
+            this.controller.db.isDatabasePersistent(currentDatabaseName),
           graph,
         };
       } else {
@@ -255,7 +266,7 @@ export default class VisualizerStore {
     });
 
     if (currentDatabaseName) {
-      this.controller.notifyIgraphGraphChanged(graphSnapshotState);
+      this.publishIgraphGraph(graphSnapshotState);
     }
   };
 
@@ -284,7 +295,7 @@ export default class VisualizerStore {
       this.bumpGraphRevision();
     });
 
-    this.controller.notifyIgraphGraphChanged({
+    this.publishIgraphGraph({
       nodes: snapshot.nodes,
       edges: snapshot.edges,
       nodeTables: snapshot.nodeTables,
@@ -293,7 +304,11 @@ export default class VisualizerStore {
     });
   };
 
-  addAndSetDatabase = (name: string, snapshot: GraphSnapshotState, persistent: boolean = true) => {
+  addAndSetDatabase = (
+    name: string,
+    snapshot: GraphSnapshotState,
+    persistent: boolean = true
+  ) => {
     const graph = this.buildGraphFromSnapshotState({
       nodes: snapshot?.nodes ?? [],
       edges: snapshot?.edges ?? [],
@@ -311,7 +326,7 @@ export default class VisualizerStore {
       this.bumpGraphRevision();
     });
 
-    this.controller.notifyIgraphGraphChanged({
+    this.publishIgraphGraph({
       nodes: snapshot?.nodes ?? [],
       edges: snapshot?.edges ?? [],
       nodeTables: snapshot?.nodeTables ?? [],
@@ -341,8 +356,12 @@ export default class VisualizerStore {
     });
 
     // Refresh database list to ensure it's up to date (filters out problematic databases)
-    const updatedDatabases = await this.controller.db.listDatabases().catch(() => [] as string[]);
-    const currentDatabaseName = await this.controller.db.getCurrentDatabaseName().catch(() => null);
+    const updatedDatabases = await this.controller.db
+      .listDatabases()
+      .catch(() => [] as string[]);
+    const currentDatabaseName = await this.controller.db
+      .getCurrentDatabaseName()
+      .catch(() => null);
 
     const graphSnapshotState: GraphSnapshotState = {
       nodes: rawGraph?.nodes ?? [],
@@ -358,7 +377,7 @@ export default class VisualizerStore {
         ...updatedDatabases,
         currentDatabaseName,
       ]);
-      
+
       // Switching does not edit either graph, so the revision is left alone;
       // the target database keeps whatever count its own edits produced.
       this.database = {
@@ -368,17 +387,18 @@ export default class VisualizerStore {
       };
     });
 
-    this.controller.notifyIgraphGraphChanged(graphSnapshotState);
+    this.publishIgraphGraph(graphSnapshotState);
   };
 
   refreshDatabaseList = async () => {
     try {
-      const [updatedDatabases, currentDatabaseName, rawGraph] = await Promise.all([
-        this.controller.db.listDatabases().catch(() => [] as string[]),
-        this.controller.db.getCurrentDatabaseName().catch(() => null),
-        this.controller.db.snapshotGraphState().catch(() => null),
-      ]);
-      
+      const [updatedDatabases, currentDatabaseName, rawGraph] =
+        await Promise.all([
+          this.controller.db.listDatabases().catch(() => [] as string[]),
+          this.controller.db.getCurrentDatabaseName().catch(() => null),
+          this.controller.db.snapshotGraphState().catch(() => null),
+        ]);
+
       const graphSnapshotState: GraphSnapshotState = {
         nodes: rawGraph?.nodes ?? [],
         edges: rawGraph?.edges ?? [],
@@ -386,7 +406,7 @@ export default class VisualizerStore {
         edgeTables: rawGraph?.edgeTables ?? [],
         directed: rawGraph?.directed ?? true,
       };
-      
+
       const graph = this.buildGraphFromSnapshotState(graphSnapshotState);
 
       // Periodic refresh is not an edit. Switching databases is not an edit
@@ -415,7 +435,8 @@ export default class VisualizerStore {
         if (currentDatabaseName) {
           this.database = {
             name: currentDatabaseName,
-            persistent: this.controller.db.isDatabasePersistent(currentDatabaseName),
+            persistent:
+              this.controller.db.isDatabasePersistent(currentDatabaseName),
             graph,
           };
         } else {
@@ -424,7 +445,7 @@ export default class VisualizerStore {
       });
 
       if (currentDatabaseName && rawGraph) {
-        this.controller.notifyIgraphGraphChanged(graphSnapshotState);
+        this.publishIgraphGraph(graphSnapshotState);
       }
     } catch (error) {
       console.warn("[VisualizerStore] Failed to refresh database list:", error);
@@ -435,7 +456,7 @@ export default class VisualizerStore {
     this.checkInitialization();
 
     await this.controller.db.deleteDatabase(name);
-    
+
     // Refresh database list after deletion
     await this.refreshDatabaseList();
     runInAction(() => {
@@ -620,10 +641,7 @@ export default class VisualizerStore {
     if (this.database == null) return;
     const slice = this.databaseDrawerStateMap[this.database.name].layerSlice;
     if (!slice || !slice.active || slice.steps.length === 0) return;
-    const clamped = Math.min(
-      Math.max(currentIndex, 0),
-      slice.steps.length - 1
-    );
+    const clamped = Math.min(Math.max(currentIndex, 0), slice.steps.length - 1);
     this.databaseDrawerStateMap[this.database.name].layerSlice = {
       ...slice,
       currentIndex: clamped,
@@ -683,6 +701,16 @@ export default class VisualizerStore {
     return { edgeTables: builtEdgeTables, edgeTablesMap };
   }
 
+  private publishIgraphGraph(snapshot: GraphSnapshotState) {
+    const nodeCount = snapshot.nodes?.length ?? 0;
+    const edgeCount = snapshot.edges?.length ?? 0;
+    if (shouldDeferIgraphSync(nodeCount, edgeCount)) {
+      this.controller.holdIgraphGraphSync(snapshot);
+      return;
+    }
+    this.controller.notifyIgraphGraphChanged(snapshot);
+  }
+
   private buildNodesWithMap(nodes: GraphNode[]): {
     nodes: GraphNode[];
     nodesMap: Map<string, GraphNode>;
@@ -705,27 +733,13 @@ export default class VisualizerStore {
     return { nodes: builtNodes, nodesMap };
   }
 
-  private buildEdgesWithMap(edges: GraphEdge[]): {
-    edges: GraphEdge[];
-    edgesMap: Map<[string, string], GraphEdge>;
-  } {
-    const builtEdges: GraphEdge[] = [];
-    const edgesMap: Map<[string, string], GraphEdge> = new Map();
-
-    edges.forEach((e) => {
-      const source = String(e.source);
-      const target = String(e.target);
-      const builtEdge = {
-        source,
-        target,
-        tableName: String(e.tableName),
-        ...(e.attributes ? { attributes: e.attributes } : {}),
-      };
-      builtEdges.push(builtEdge);
-      edgesMap.set([source, target], builtEdge);
-    });
-
-    return { edges: builtEdges, edgesMap };
+  private buildEdges(edges: GraphEdge[]): GraphEdge[] {
+    return edges.map((e) => ({
+      source: String(e.source),
+      target: String(e.target),
+      tableName: String(e.tableName),
+      ...(e.attributes ? { attributes: e.attributes } : {}),
+    }));
   }
 
   private buildDatabases(databases: string[]) {
@@ -734,7 +748,7 @@ export default class VisualizerStore {
 
   private buildGraphFromSnapshotState(snapshot: GraphSnapshotState) {
     const { nodes, nodesMap } = this.buildNodesWithMap(snapshot.nodes);
-    const { edges, edgesMap } = this.buildEdgesWithMap(snapshot.edges);
+    const edges = this.buildEdges(snapshot.edges);
     const { nodeTables, nodeTablesMap } = this.buildNodeTablesWithMap(
       snapshot.nodeTables
     );
@@ -746,7 +760,6 @@ export default class VisualizerStore {
       nodes,
       nodesMap,
       edges,
-      edgesMap,
       nodeTables,
       nodeTablesMap,
       edgeTables,

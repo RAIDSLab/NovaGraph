@@ -20,6 +20,7 @@ export default class KuzuAsyncBaseService extends KuzuBaseService {
   protected messageId = 0;
   protected pendingRequests = new Map<number, PendingRequest>();
   private _initializationPromise: Promise<void> | null = null;
+  private _createWorker: (() => Worker) | null = null;
 
   constructor() {
     super();
@@ -49,11 +50,26 @@ export default class KuzuAsyncBaseService extends KuzuBaseService {
     createWorker: () => Worker,
     initData: Record<string, unknown> = {}
   ) {
+    this._createWorker = createWorker;
     if (this._initializationPromise) {
       return this._initializationPromise;
     }
     this._initializationPromise = this._doInitialize(createWorker, initData);
     return this._initializationPromise;
+  }
+
+  /**
+   * WASM heap is only returned when the worker process ends.
+   * Terminate the dead worker and start a new one.
+   */
+  protected async recycleWorkerAfterMemoryError() {
+    const createWorker = this._createWorker;
+    this.worker?.terminate();
+    this.worker = null;
+    this.failPendingRequests("Kuzu worker stopped after a memory error");
+    this._initializationPromise = null;
+    if (!createWorker) return;
+    await this.initialize(createWorker);
   }
 
   private async _doInitialize(createWorker: () => Worker) {
@@ -73,13 +89,13 @@ export default class KuzuAsyncBaseService extends KuzuBaseService {
 
       this.worker.onerror = (error) => {
         // Extract detailed error information
-        const errorMessage = 
-          error.message || 
-          (error as any).filename || 
-          (error as any).lineno || 
+        const errorMessage =
+          error.message ||
+          (error as any).filename ||
+          (error as any).lineno ||
           (error as any).colno ||
           "Unknown error";
-        
+
         const errorDetails = {
           message: errorMessage,
           filename: (error as any).filename,
@@ -87,14 +103,15 @@ export default class KuzuAsyncBaseService extends KuzuBaseService {
           colno: (error as any).colno,
           error: error.error || error,
         };
-        
+
         console.error("Worker error:", errorDetails);
-        
+
         // Create a more descriptive error message
-        const errorMsg = errorMessage === "Unknown error" 
-          ? `Worker error: ${JSON.stringify(errorDetails)}`
-          : `Worker error: ${errorMessage}${errorDetails.filename ? ` (${errorDetails.filename}:${errorDetails.lineno})` : ''}`;
-        
+        const errorMsg =
+          errorMessage === "Unknown error"
+            ? `Worker error: ${JSON.stringify(errorDetails)}`
+            : `Worker error: ${errorMessage}${errorDetails.filename ? ` (${errorDetails.filename}:${errorDetails.lineno})` : ""}`;
+
         this.pendingRequests.forEach((request) => {
           request.reject(new Error(errorMsg));
         });
@@ -113,7 +130,8 @@ export default class KuzuAsyncBaseService extends KuzuBaseService {
       // Initialize the worker
       await this.sendMessage("init", {});
     } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : String(error);
+      const errorMessage =
+        error instanceof Error ? error.message : String(error);
       console.error("Failed to initialize worker:", errorMessage);
       throw new Error(`Failed to initialize worker: ${errorMessage}`);
     }

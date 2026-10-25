@@ -11,6 +11,7 @@ import {
   createTextInput,
 } from "~/features/visualizer/inputs";
 import { parseGraphML } from "~/lib/parseGraphML";
+import { refuseImportOverBudget } from "~/features/visualizer/scale-budget";
 
 const validateGraphML = async (file: File | undefined) => {
   if (!file) {
@@ -92,6 +93,8 @@ export const ImportGraphML: ImportOption = {
     const stem = file.name.replace(/\.(graphml|xml)$/i, "") || "graph";
     const nodeTableName = `${stem}_nodes`;
     const edgeTableName = `${stem}_edges`;
+    const parsed = parseGraphML(xmlText);
+    refuseImportOverBudget(parsed.nodes.length, parsed.edges.length);
 
     let databaseCreated = false;
     try {

@@ -38,7 +38,8 @@ export function createEdgeQuery(
   const forwardQuery = `
   MATCH (u1:\`${node1.tableName}\` { \`${node1._primaryKey}\`: ${_formatQueryInput(node1._primaryKeyValue)} }),
         (u2:\`${node2.tableName}\` { \`${node2._primaryKey}\`: ${_formatQueryInput(node2._primaryKeyValue)} })
-  CREATE (u1)-[:\`${edgeTable.tableName}\` ${attributesMappingString}]->(u2);
+  CREATE (u1)-[e:\`${edgeTable.tableName}\` ${attributesMappingString}]->(u2)
+  RETURN e;
   `;
   return forwardQuery;
 }
@@ -295,7 +296,7 @@ export function createNodeQuery(
     })
     .join(", ");
 
-  const q = `CREATE (n:\`${tableName}\` {${entries}});`;
+  const q = `CREATE (n:\`${tableName}\` {${entries}}) RETURN n;`;
   // console.log("q: " + q);
   return q;
 }
@@ -310,10 +311,13 @@ export function updateNodeQuery(
     if (key === node._primaryKey) continue;
     attriutesMappingString += `, n.\`${key}\` = ${_formatQueryInput(val.value)}`;
   }
+  const assignments = attriutesMappingString.slice(2);
+  const setClause = assignments ? `SET ${assignments}` : "";
   const query = `
     MATCH (n:\`${node.tableName}\`)
     WHERE n.\`${node._primaryKey}\` = ${_formatQueryInput(node._primaryKeyValue)}
-    SET ${attriutesMappingString.slice(2)};
+    ${setClause}
+    RETURN n;
   `;
   return query;
 }

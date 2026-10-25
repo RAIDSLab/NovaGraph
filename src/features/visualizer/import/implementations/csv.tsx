@@ -28,6 +28,10 @@ import {
 } from "~/igraph/benchmark-timing";
 import { synthesizeNodesFromEdges } from "~/lib/synthesizeNodesFromEdges";
 import {
+  countTableRows,
+  refuseImportOverBudget,
+} from "~/features/visualizer/scale-budget";
+import {
   EDGE_ENDPOINT_ALIAS_HELP,
   normalizeEdgesCsvText,
   resolveEndpointColumns,
@@ -224,14 +228,25 @@ export const ImportCSV: ImportOption = {
       nodesFileName = "(inferred from edges)";
     }
 
+    refuseImportOverBudget(
+      countTableRows(nodesText),
+      countTableRows(edgesText)
+    );
+
     let databaseCreated = false;
     try {
       if (isPersistent) {
-        await controller.db.createDatabase(databaseName, { isDirected: directed, persistent: true });
+        await controller.db.createDatabase(databaseName, {
+          isDirected: directed,
+          persistent: true,
+        });
         databaseCreated = true;
         await controller.db.connectToDatabase(databaseName);
       } else {
-        await controller.db.createDatabase(databaseName, { isDirected: directed, persistent: false });
+        await controller.db.createDatabase(databaseName, {
+          isDirected: directed,
+          persistent: false,
+        });
         databaseCreated = true;
       }
 

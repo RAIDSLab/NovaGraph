@@ -17,6 +17,7 @@ import {
   processQueryResult,
 } from "./KuzuQueryResultExtractor";
 import type { ErrorQueryResult } from "./KuzuQueryResultExtractor.types";
+import { readGraphRefresh } from "./graph-refresh";
 
 import {
   type EdgeSchema,
@@ -116,19 +117,10 @@ export function validateSchemaPreflight(connection: Connection, query: string) {
  * Snapshot the current state of the graph (nodes and relationships)
  * @returns {Object} Result with all nodes and relationships
  */
-// export function snapshotGraphState(connection: ConnectionSync) {
-export function snapshotGraphState(connection: any): {
-  nodes: GraphNode[];
-  edges: GraphEdge[];
+export function snapshotSchema(connection: any): {
   nodeTables: NodeSchema[];
   edgeTables: EdgeSchema[];
 } {
-  const nodesResult = connection.query(`MATCH (n) RETURN n`);
-  const nodes = parseNodesResult(nodesResult, connection);
-
-  const edgesResult = connection.query(`MATCH ()-[r]->() RETURN r`);
-  const edges = parseEdgesResult(edgesResult);
-
   const tablesResult = connection.query(getAllSchemaPropertiesQuery());
   const tablesWithoutProps = parseTablesResult(tablesResult);
 
@@ -165,5 +157,50 @@ export function snapshotGraphState(connection: any): {
     }
   }
 
+  return { edgeTables, nodeTables };
+}
+
+/**
+ * Full graph dump. Import, connect/switch, and unclassified Cypher use this.
+ * Known writes pass graphRefresh "none" or "schema" and must not call it.
+ */
+export function snapshotGraphState(connection: any): {
+  nodes: GraphNode[];
+  edges: GraphEdge[];
+  nodeTables: NodeSchema[];
+  edgeTables: EdgeSchema[];
+} {
+  const nodesResult = connection.query(`MATCH (n) RETURN n`);
+  const nodes = parseNodesResult(nodesResult, connection);
+
+  const edgesResult = connection.query(`MATCH ()-[r]->() RETURN r`);
+  const edges = parseEdgesResult(edgesResult);
+
+  const { nodeTables, edgeTables } = snapshotSchema(connection);
   return { nodes, edges, edgeTables, nodeTables };
+}
+
+export function snapshotForRefresh(
+  connection: any,
+  refresh: unknown
+): {
+  nodes: GraphNode[];
+  edges: GraphEdge[];
+  nodeTables: NodeSchema[];
+  edgeTables: EdgeSchema[];
+} {
+  const mode = readGraphRefresh(refresh);
+  if (mode === "none") {
+    return { nodes: [], edges: [], nodeTables: [], edgeTables: [] };
+  }
+  if (mode === "schema") {
+    const tables = snapshotSchema(connection);
+    return {
+      nodes: [],
+      edges: [],
+      nodeTables: tables.nodeTables,
+      edgeTables: tables.edgeTables,
+    };
+  }
+  return snapshotGraphState(connection);
 }

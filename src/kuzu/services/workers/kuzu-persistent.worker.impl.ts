@@ -8,6 +8,7 @@
 import kuzu from "kuzu-wasm/sync";
 
 import {
+  snapshotForRefresh,
   snapshotGraphState,
   validateSchemaPreflight,
 } from "../../helpers/KuzuQueryExecutor";
@@ -547,9 +548,10 @@ self.onmessage = async (e: MessageEvent<WorkerMessage>) => {
           }
         }
 
-        // Get snapshot set to nodes and edges
-        const { nodes, edges, nodeTables, edgeTables } =
-          snapshotGraphState(connection);
+        const { nodes, edges, nodeTables, edgeTables } = snapshotForRefresh(
+          connection,
+          data.graphRefresh
+        );
 
         // Gracefully close the query result object
         currentResult.close();

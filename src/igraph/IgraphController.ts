@@ -1,3 +1,5 @@
+import { toast } from "sonner";
+
 import { type BellmanFordAToAllResult } from "./algorithms/PathFinding/IgraphBellmanFordAToAll";
 import type { BellmanFordAToBResult } from "./algorithms/PathFinding/IgraphBellmanFordAtoB";
 import type { BFSResult } from "./algorithms/PathFinding/IgraphBFS";
@@ -53,6 +55,7 @@ import {
 } from "./utils/parseKuzuToIgraphInput";
 import { createSyncCoalescer, type SyncCoalescer } from "./utils/syncCoalescer";
 
+import { isMemoryError } from "~/kuzu/services/KuzuDatabaseRecovery";
 import type {
   EdgeSchema,
   GraphEdge,
@@ -84,6 +87,8 @@ export class IgraphController {
 
   /** Epoch bumps on graph invalidation; stale sync results are ignored. */
   private _graphEpoch = 0;
+  /** Large graphs wait here until the user runs an algorithm. */
+  private _heldGraphSnapshot: IgraphWorkerGraphSnapshot | null = null;
   private _syncedGraphVersion: string | null = null;
   private _syncCoalescer: SyncCoalescer<IgraphWorkerGraphSnapshot>;
   private _lastBenchmarkTiming: BenchmarkTimingBuckets | null = null;
@@ -114,6 +119,28 @@ export class IgraphController {
   invalidateGraphSync() {
     this._graphEpoch++;
     this._syncedGraphVersion = null;
+  }
+
+  /** Keep the snapshot, but do not build the second WASM graph yet. */
+  holdGraphSync(snapshot: IgraphWorkerGraphSnapshot) {
+    this._heldGraphSnapshot = snapshot;
+    this.invalidateGraphSync();
+  }
+
+  clearHeldGraphSync() {
+    this._heldGraphSnapshot = null;
+  }
+
+  private async flushHeldGraphSync() {
+    const snapshot = this._heldGraphSnapshot;
+    if (!snapshot) return;
+    toast.info(
+      "This graph is large. Running the algorithm builds a second WASM copy."
+    );
+    await this.syncGraph(snapshot);
+    if (this._heldGraphSnapshot === snapshot) {
+      this._heldGraphSnapshot = null;
+    }
   }
 
   /**
@@ -194,12 +221,28 @@ export class IgraphController {
     const message =
       error.message ||
       `Worker error at ${error.filename}:${error.lineno}:${error.colno}`;
+    if (isMemoryError(message)) {
+      this.releaseWorkerAfterMemoryError(message);
+      return;
+    }
     this._pendingRequests.forEach((request) => {
       request.reject(new Error(message));
     });
     this._pendingRequests.clear();
     this.invalidateGraphSync();
   };
+
+  private releaseWorkerAfterMemoryError(reason: string) {
+    const worker = this._worker;
+    this._worker = null;
+    this._initializePromise = null;
+    this.invalidateGraphSync();
+    this._pendingRequests.forEach((request) => {
+      request.reject(new Error(reason));
+    });
+    this._pendingRequests.clear();
+    worker?.terminate();
+  }
 
   private async _sendMessage<T extends IgraphWorkerMessageType>(
     type: T,
@@ -348,6 +391,7 @@ export class IgraphController {
       throw new Error("This algorithm requires a directed graph");
     }
 
+    await this.flushHeldGraphSync();
     let graphVersion = await this._ensureGraphSyncedForRun();
 
     const runPayload = {
@@ -363,6 +407,10 @@ export class IgraphController {
       return (await this._invokeRunAlgorithm(runPayload)) as TResult;
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
+      if (isMemoryError(message)) {
+        this.releaseWorkerAfterMemoryError(message);
+        throw error;
+      }
       if (!message.includes("out of sync")) {
         throw error;
       }

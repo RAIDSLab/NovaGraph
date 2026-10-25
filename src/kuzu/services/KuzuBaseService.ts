@@ -24,15 +24,33 @@ import type {
 } from "../helpers/KuzuQueryResultExtractor.types";
 import type Connection from "../types/kuzu_wasm_internal/connection";
 import {
-  snapshotGraphState,
+  snapshotForRefresh,
+  snapshotGraphState as readSnapshotGraphState,
   validateSchemaPreflight,
 } from "../helpers/KuzuQueryExecutor";
+import {
+  graphEdgeFromResult,
+  graphNodeFromResult,
+  patchCreatedEdge,
+  patchCreatedNode,
+  patchDeletedEdge,
+  patchDeletedNode,
+  patchUpdatedEdge,
+  patchUpdatedNode,
+} from "../helpers/graph-patch";
+import { readGraphRefresh, type GraphRefresh } from "../helpers/graph-refresh";
 import type Database from "../types/kuzu_wasm_internal/database";
 
 import { throwOnFailedQuery } from "./KuzuBaseService.util";
 
 import type { CompositeType } from "~/kuzu/types/KuzuDBTypes";
-import type { EdgeSchema, GraphNode } from "~/features/visualizer/types";
+import type {
+  EdgeSchema,
+  GraphEdge,
+  GraphNode,
+  GraphSnapshotState,
+  NodeSchema,
+} from "~/features/visualizer/types";
 import type { InputChangeResult } from "~/features/visualizer/inputs";
 import type { ColorMap } from "~/igraph/types";
 import {
@@ -78,6 +96,12 @@ export default abstract class KuzuBaseService {
   protected db: Database | null = null;
   protected connection: Connection | null = null;
   protected initialized: boolean = false;
+  graphSnapshotStateCache: GraphSnapshotState = {
+    nodes: [],
+    edges: [],
+    nodeTables: [],
+    edgeTables: [],
+  };
 
   constructor() {
     this.db = null;
@@ -135,7 +159,7 @@ export default abstract class KuzuBaseService {
         edgeTables: [],
       };
     }
-    return snapshotGraphState(this.connection);
+    return readSnapshotGraphState(this.connection);
   }
 
   /**
@@ -163,7 +187,7 @@ export default abstract class KuzuBaseService {
    * @param {string} query - The Cypher query to execute
    * @returns {Object} - Query execution result object
    */
-  executeQuery(query: string): any {
+  executeQuery(query: string, options?: { graphRefresh?: GraphRefresh }): any {
     this.checkInitialization();
 
     if (!query.trim()) {
@@ -193,7 +217,10 @@ export default abstract class KuzuBaseService {
         successQueries.push(queryResult);
         if (queryResult.truncated) {
           truncated = true;
-          truncatedTotal = Math.max(truncatedTotal, queryResult.totalCount ?? 0);
+          truncatedTotal = Math.max(
+            truncatedTotal,
+            queryResult.totalCount ?? 0
+          );
         }
       } else {
         allSuccess = false;
@@ -210,9 +237,12 @@ export default abstract class KuzuBaseService {
       }
     }
 
-    // Get snapshot set to nodes and edges
-    const { nodes, edges, nodeTables, edgeTables } = snapshotGraphState(
-      this.connection
+    const refresh = readGraphRefresh(options?.graphRefresh);
+    const incoming =
+      refresh === "none" ? {} : snapshotForRefresh(this.connection, refresh);
+    const { nodes, edges, nodeTables, edgeTables } = this.applyGraphRefresh(
+      refresh,
+      incoming
     );
 
     // Gracefully close the query result object
@@ -261,7 +291,9 @@ export default abstract class KuzuBaseService {
       properties,
       relInfo
     );
-    return throwOnFailedQuery(this.executeQuery(query));
+    return throwOnFailedQuery(
+      this.executeQuery(query, { graphRefresh: "schema" })
+    );
   }
 
   createNodeSchema(
@@ -282,7 +314,9 @@ export default abstract class KuzuBaseService {
       properties,
       relInfo
     );
-    return throwOnFailedQuery(this.executeQuery(query));
+    return throwOnFailedQuery(
+      this.executeQuery(query, { graphRefresh: "schema" })
+    );
   }
 
   async createNode(
@@ -307,7 +341,16 @@ export default abstract class KuzuBaseService {
     }
 
     const query = createNodeQuery(tableName, processedProperties);
-    return throwOnFailedQuery(this.executeQuery(query));
+    const executed = this.executeQuery(query, { graphRefresh: "none" });
+    return throwOnFailedQuery(
+      this.finishGraphPatch(executed, (cache, value) => {
+        const created = graphNodeFromResult(value, {
+          tableName,
+          primaryKey: this.primaryKeyFor(tableName),
+        });
+        return created ? patchCreatedNode(cache, created) : cache;
+      })
+    );
   }
 
   async updateNode(
@@ -329,12 +372,26 @@ export default abstract class KuzuBaseService {
     }
 
     const query = updateNodeQuery(node, processedValues);
-    return throwOnFailedQuery(this.executeQuery(query));
+    const executed = this.executeQuery(query, { graphRefresh: "none" });
+    return throwOnFailedQuery(
+      this.finishGraphPatch(executed, (cache, value) =>
+        patchUpdatedNode(
+          cache,
+          node.id,
+          graphNodeFromResult(value, {
+            tableName: node.tableName,
+            primaryKey: node._primaryKey,
+          })
+        )
+      )
+    );
   }
 
   findPrimaryKey(tableName: string) {
     const query = findPrimaryKeyQuery(tableName);
-    return throwOnFailedQuery(this.executeQuery(query));
+    return throwOnFailedQuery(
+      this.executeQuery(query, { graphRefresh: "none" })
+    );
   }
 
   deleteNode(node: GraphNode) {
@@ -343,7 +400,12 @@ export default abstract class KuzuBaseService {
       node._primaryKey,
       node._primaryKeyValue
     );
-    return throwOnFailedQuery(this.executeQuery(query));
+    const executed = this.executeQuery(query, { graphRefresh: "none" });
+    return throwOnFailedQuery(
+      this.finishGraphPatch(executed, (cache) =>
+        patchDeletedNode(cache, node.id)
+      )
+    );
   }
 
   createEdgeSchema(
@@ -360,7 +422,9 @@ export default abstract class KuzuBaseService {
       isDirected,
       relationshipType
     );
-    return throwOnFailedQuery(this.executeQuery(query));
+    return throwOnFailedQuery(
+      this.executeQuery(query, { graphRefresh: "schema" })
+    );
   }
 
   async createEdge(
@@ -393,8 +457,26 @@ export default abstract class KuzuBaseService {
       isDirected
     );
 
-    const query = createEdgeQuery(src, dst, edgeTable, isDirected, processedAttributes);
-    return throwOnFailedQuery(this.executeQuery(query));
+    const query = createEdgeQuery(
+      src,
+      dst,
+      edgeTable,
+      isDirected,
+      processedAttributes
+    );
+    const executed = this.executeQuery(query, { graphRefresh: "none" });
+    return throwOnFailedQuery(
+      this.finishGraphPatch(executed, (cache, value) =>
+        patchCreatedEdge(
+          cache,
+          graphEdgeFromResult(value, {
+            source: src.id,
+            target: dst.id,
+            tableName: edgeTable.tableName,
+          })
+        )
+      )
+    );
   }
 
   deleteEdge(
@@ -409,7 +491,12 @@ export default abstract class KuzuBaseService {
       isDirected
     );
     const query = deleteEdgeQuery(src, dst, edgeTableName, isDirected);
-    return throwOnFailedQuery(this.executeQuery(query));
+    const executed = this.executeQuery(query, { graphRefresh: "none" });
+    return throwOnFailedQuery(
+      this.finishGraphPatch(executed, (cache) =>
+        patchDeletedEdge(cache, src.id, dst.id, edgeTableName)
+      )
+    );
   }
 
   async updateEdge(
@@ -446,7 +533,82 @@ export default abstract class KuzuBaseService {
       processedValues,
       isDirected
     );
-    return throwOnFailedQuery(this.executeQuery(query));
+    const executed = this.executeQuery(query, { graphRefresh: "none" });
+    return throwOnFailedQuery(
+      this.finishGraphPatch(executed, (cache, value) =>
+        patchUpdatedEdge(
+          cache,
+          src.id,
+          dst.id,
+          edgeTableName,
+          graphEdgeFromResult(value, {
+            source: src.id,
+            target: dst.id,
+            tableName: edgeTableName,
+          })
+        )
+      )
+    );
+  }
+
+  protected primaryKeyFor(tableName: string): string {
+    return (
+      this.graphSnapshotStateCache.nodeTables.find(
+        (table) => table.tableName === tableName
+      )?.primaryKey ?? "id"
+    );
+  }
+
+  protected applyGraphRefresh(
+    refresh: GraphRefresh,
+    incoming: {
+      nodes?: GraphNode[];
+      edges?: GraphEdge[];
+      nodeTables?: NodeSchema[];
+      edgeTables?: EdgeSchema[];
+    }
+  ): GraphSnapshotState {
+    if (refresh === "none") {
+      return this.graphSnapshotStateCache;
+    }
+    if (refresh === "schema") {
+      this.graphSnapshotStateCache = {
+        ...this.graphSnapshotStateCache,
+        nodeTables: incoming.nodeTables ?? [],
+        edgeTables: incoming.edgeTables ?? [],
+      };
+      return this.graphSnapshotStateCache;
+    }
+    this.graphSnapshotStateCache = {
+      ...this.graphSnapshotStateCache,
+      nodes: incoming.nodes ?? [],
+      edges: incoming.edges ?? [],
+      nodeTables: incoming.nodeTables ?? [],
+      edgeTables: incoming.edgeTables ?? [],
+    };
+    return this.graphSnapshotStateCache;
+  }
+
+  protected finishGraphPatch<T>(
+    result: T,
+    patch: (cache: GraphSnapshotState, value: any) => GraphSnapshotState
+  ): T {
+    const apply = (value: any) => {
+      if (!value?.success) return value;
+      const next = patch(this.graphSnapshotStateCache, value);
+      this.graphSnapshotStateCache = next;
+      return {
+        ...value,
+        nodes: next.nodes,
+        edges: next.edges,
+        nodeTables: next.nodeTables,
+        edgeTables: next.edgeTables,
+      };
+    };
+    if (isPromiseLike(result as MaybePromise<unknown>)) {
+      return (result as Promise<unknown>).then(apply) as T;
+    }
+    return apply(result);
   }
 
   getAllSchemaProperties() {
@@ -728,12 +890,12 @@ export default abstract class KuzuBaseService {
       throwOnFailedQuery(await this.executeQuery(edgeTableQuery));
 
       // Load edges using COPY FROM for direct table loading
-        const copyEdgesQuery = `COPY ${edgeTableName} FROM '${edgesPath}' (header = true)`;
+      const copyEdgesQuery = `COPY ${edgeTableName} FROM '${edgesPath}' (header = true)`;
 
-        console.log(
+      console.log(
         `[CSV Import] Loading edges with COPY FROM (isDirected=${isDirected}): ${copyEdgesQuery}`
-        );
-        throwOnFailedQuery(await this.executeQuery(copyEdgesQuery));
+      );
+      throwOnFailedQuery(await this.executeQuery(copyEdgesQuery));
 
       const graphState = await this.snapshotGraphState();
 

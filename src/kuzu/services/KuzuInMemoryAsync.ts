@@ -7,6 +7,7 @@ import type {
   ErrorQueryResult,
   SuccessQueryResult,
 } from "../helpers/KuzuQueryResultExtractor.types";
+import { readGraphRefresh, type GraphRefresh } from "../helpers/graph-refresh";
 
 import KuzuAsyncBaseService from "./KuzuAsyncBaseService";
 import type KuzuBaseService from "./KuzuBaseService";
@@ -15,6 +16,7 @@ import {
   getProblematicDatabases,
   markDatabaseAsProblematic,
   unmarkDatabaseAsProblematic,
+  isMemoryError,
   shouldTriggerRecovery,
   type DatabaseRecoveryCallback,
 } from "./KuzuDatabaseRecovery";
@@ -34,23 +36,20 @@ type InMemoryInitOptions = {
 export default class KuzuInMemoryAsync extends KuzuAsyncBaseService {
   currentDatabaseName: string | null = null;
   currentDatabaseMetadata: DatabaseMetadata | null = null;
-  graphSnapshotStateCache: GraphSnapshotState = EMPTY_SNAPSHOT_GRAPH_STATE;
   private persistentEnabled: boolean = false;
   private recoveryCallback: DatabaseRecoveryCallback | null = null;
 
   constructor() {
     super();
-    
+
     // Set up error listeners for crash detection
-    if (typeof window !== 'undefined') {
-      window.addEventListener('error', (event) => {
-        if (
-          event.message?.includes('Out of Memory') ||
-          event.message?.includes('memory') ||
-          event.message?.includes('crash')
-        ) {
+    if (typeof window !== "undefined") {
+      window.addEventListener("error", (event) => {
+        if (event.message && isMemoryError(event.message)) {
           if (this.currentDatabaseName) {
-            console.warn(`[KuzuInMemoryAsync] Detected crash, marking '${this.currentDatabaseName}' as problematic`);
+            console.warn(
+              `[KuzuInMemoryAsync] Detected crash, marking '${this.currentDatabaseName}' as problematic`
+            );
             markDatabaseAsProblematic(this.currentDatabaseName);
           }
         }
@@ -151,14 +150,16 @@ export default class KuzuInMemoryAsync extends KuzuAsyncBaseService {
           }
 
           // Trigger custom event for UI updates
-          if (typeof window !== 'undefined') {
-            window.dispatchEvent(new CustomEvent('kuzu-database-switched', {
-              detail: {
-                failedDatabase: failedDatabaseName,
-                switchedToDatabase: defaultName,
-                reason,
-              }
-            }));
+          if (typeof window !== "undefined") {
+            window.dispatchEvent(
+              new CustomEvent("kuzu-database-switched", {
+                detail: {
+                  failedDatabase: failedDatabaseName,
+                  switchedToDatabase: defaultName,
+                  reason,
+                },
+              })
+            );
           }
 
           return true;
@@ -200,14 +201,16 @@ export default class KuzuInMemoryAsync extends KuzuAsyncBaseService {
       }
 
       // Trigger custom event for UI updates
-      if (typeof window !== 'undefined') {
-        window.dispatchEvent(new CustomEvent('kuzu-database-switched', {
-          detail: {
-            failedDatabase: failedDatabaseName,
-            switchedToDatabase: targetDatabase,
-            reason,
-          }
-        }));
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(
+          new CustomEvent("kuzu-database-switched", {
+            detail: {
+              failedDatabase: failedDatabaseName,
+              switchedToDatabase: targetDatabase,
+              reason,
+            },
+          })
+        );
       }
 
       return true;
@@ -224,15 +227,17 @@ export default class KuzuInMemoryAsync extends KuzuAsyncBaseService {
    * Execute a Cypher query asynchronously with automatic recovery
    */
   async executeQuery(
-    query: string
+    query: string,
+    options?: { graphRefresh?: GraphRefresh }
   ): Promise<ReturnType<KuzuBaseService["executeQuery"]>> {
     super.checkInitialization();
+    const refresh = readGraphRefresh(options?.graphRefresh);
 
     try {
       const result = await this.sendMessage<
         ReturnType<KuzuBaseService["executeQuery"]>
-      >("query", { query });
-      const graphState = await this.refreshGraphState();
+      >("query", { query, graphRefresh: refresh });
+      const graphState = this.applyGraphRefresh(refresh, result);
 
       const successQueries: SuccessQueryResult[] = Array.isArray(
         result?.successQueries
@@ -259,12 +264,20 @@ export default class KuzuInMemoryAsync extends KuzuAsyncBaseService {
         resultType: result.resultType || "graph",
       };
     } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : String(error);
+      const errorMessage =
+        error instanceof Error ? error.message : String(error);
+
+      if (isMemoryError(errorMessage)) {
+        await this.recycleWorkerAfterMemoryError();
+      }
 
       // Check if this is a recoverable error
       if (this.currentDatabaseName && shouldTriggerRecovery(errorMessage)) {
         const failedDb = this.currentDatabaseName;
-        console.error(`[KuzuInMemoryAsync] Error detected with database '${failedDb}':`, errorMessage);
+        console.error(
+          `[KuzuInMemoryAsync] Error detected with database '${failedDb}':`,
+          errorMessage
+        );
         markDatabaseAsProblematic(failedDb);
 
         const recovered = await this.recoverFromDatabaseFailure(
@@ -274,7 +287,7 @@ export default class KuzuInMemoryAsync extends KuzuAsyncBaseService {
 
         if (recovered) {
           // Retry the query on the new database
-          return this.executeQuery(query);
+          return this.executeQuery(query, options);
         }
       }
 
@@ -295,12 +308,7 @@ export default class KuzuInMemoryAsync extends KuzuAsyncBaseService {
   }
 
   snapshotGraphState() {
-    return {
-      nodes: [...this.graphSnapshotStateCache.nodes],
-      edges: [...this.graphSnapshotStateCache.edges],
-      nodeTables: [...this.graphSnapshotStateCache.nodeTables],
-      edgeTables: [...this.graphSnapshotStateCache.edgeTables],
-    };
+    return this.graphSnapshotStateCache;
   }
 
   async writeVirtualFile(path: string, content: string) {
@@ -369,7 +377,9 @@ export default class KuzuInMemoryAsync extends KuzuAsyncBaseService {
         `Database '${dbName}' is marked as problematic and will not be connected`
       );
       if (!recovered) {
-        throw new Error(`Database '${dbName}' is marked as problematic and recovery failed`);
+        throw new Error(
+          `Database '${dbName}' is marked as problematic and recovery failed`
+        );
       }
       return;
     }
@@ -397,7 +407,8 @@ export default class KuzuInMemoryAsync extends KuzuAsyncBaseService {
       // remove it from the problematic list
       unmarkDatabaseAsProblematic(dbName);
     } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : String(error);
+      const errorMessage =
+        error instanceof Error ? error.message : String(error);
 
       // If connection fails with recoverable error, mark as problematic and try to recover
       if (shouldTriggerRecovery(errorMessage)) {
@@ -448,7 +459,7 @@ export default class KuzuInMemoryAsync extends KuzuAsyncBaseService {
 
     // Filter out problematic databases
     const problematicDatabases = getProblematicDatabases();
-    return allDatabases.filter(db => !problematicDatabases.has(db));
+    return allDatabases.filter((db) => !problematicDatabases.has(db));
   }
 
   /**

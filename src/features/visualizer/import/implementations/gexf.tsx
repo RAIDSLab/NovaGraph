@@ -11,6 +11,7 @@ import {
   createTextInput,
 } from "~/features/visualizer/inputs";
 import { parseGEXF } from "~/lib/parseGEXF";
+import { refuseImportOverBudget } from "~/features/visualizer/scale-budget";
 
 const validateGEXF = async (file: File | undefined) => {
   if (!file) {
@@ -92,6 +93,8 @@ export const ImportGEXF: ImportOption = {
     const stem = file.name.replace(/\.(gexf|xml)$/i, "") || "graph";
     const nodeTableName = `${stem}_nodes`;
     const edgeTableName = `${stem}_edges`;
+    const parsed = parseGEXF(xmlText);
+    refuseImportOverBudget(parsed.nodes.length, parsed.edges.length);
 
     let databaseCreated = false;
     try {

@@ -261,6 +261,7 @@ class MainController {
   notifyIgraphGraphChanged(snapshot?: GraphSnapshotState) {
     const igraph = this._IgraphController;
     if (!igraph) return;
+    igraph.clearHeldGraphSync();
     igraph.invalidateGraphSync();
     if (snapshot) {
       igraph.scheduleBackgroundGraphSync(
@@ -269,6 +270,16 @@ class MainController {
     } else {
       igraph.scheduleBackgroundGraphSync();
     }
+  }
+
+  holdIgraphGraphSync(snapshot: GraphSnapshotState) {
+    const igraph = this._IgraphController;
+    if (!igraph) return;
+    igraph.holdGraphSync(IgraphController.toWorkerSnapshot(snapshot));
+  }
+
+  releaseIgraphGraphHold() {
+    this._IgraphController?.clearHeldGraphSync();
   }
 
   private _getGraphDirection(): boolean {
@@ -449,12 +460,7 @@ class MainController {
   ) {
     const inMemory = this._getActiveInMemoryManager();
     if (!this._currentDatabasePersistent && inMemory) {
-      return inMemory.createEdge(
-        node1,
-        node2,
-        edgeTable,
-        attributes
-      );
+      return inMemory.createEdge(node1, node2, edgeTable, attributes);
     }
     return kuzuController.createEdge(
       node1,
@@ -473,11 +479,7 @@ class MainController {
   ) {
     const inMemory = this._getActiveInMemoryManager();
     if (!this._currentDatabasePersistent && inMemory) {
-      return inMemory.deleteEdge(
-        node1,
-        node2,
-        edgeTableName
-      );
+      return inMemory.deleteEdge(node1, node2, edgeTableName);
     }
     return kuzuController.deleteEdge(node1, node2, edgeTableName, isDirected);
   }
@@ -490,12 +492,7 @@ class MainController {
   ) {
     const inMemory = this._getActiveInMemoryManager();
     if (!this._currentDatabasePersistent && inMemory) {
-      return inMemory.updateEdge(
-        node1,
-        node2,
-        edgeTableName,
-        values
-      );
+      return inMemory.updateEdge(node1, node2, edgeTableName, values);
     }
     return kuzuController.updateEdge(
       node1,
