@@ -105,12 +105,24 @@ export function parseKuzuToIgraphInput(
   const nodesMap: Map<string, GraphNode> = new Map(
     nodes.map((node) => [node.id, node])
   );
+  const storeIndexOf = new Map<string, number>();
+  for (let i = 0; i < nodes.length; i++) storeIndexOf.set(nodes[i].id, i);
+
+  const labels = new Array<string>(nodesAssigned);
+  const cosmographIndex = new Int32Array(nodesAssigned);
+  for (const [kuzuId, igraphId] of KuzuToIgraph) {
+    const node = nodesMap.get(kuzuId);
+    labels[igraphId] = node ? displayLabelForNode(node) : kuzuId;
+    cosmographIndex[igraphId] = storeIndexOf.get(kuzuId) ?? igraphId;
+  }
 
   return {
     IgraphInput: { nodes: nodesAssigned, src, dst, directed, weight },
     KuzuToIgraphMap: KuzuToIgraph,
     IgraphToKuzuMap: IgraphToKuzu,
     nodesMap,
+    cosmographIndex,
+    labels,
   };
 }
 
@@ -130,6 +142,10 @@ export function toCompactTopology(
   const primaryKeyValues = new Array<string>(nodeCount);
   const tableNames = new Array<string>(nodeCount);
 
+  const storeIndexOf = new Map<string, number>();
+  for (let i = 0; i < nodes.length; i++) storeIndexOf.set(nodes[i].id, i);
+  const cosmographIndex = new Int32Array(nodeCount);
+
   for (const [kuzuId, igraphId] of parse.KuzuToIgraphMap) {
     nodeIds[igraphId] = kuzuId;
     const node = parse.nodesMap.get(kuzuId);
@@ -138,6 +154,7 @@ export function toCompactTopology(
     primaryKeyValues[igraphId] = pk;
     tableNames[igraphId] = table;
     labels[igraphId] = node ? displayLabelForNode(node) : `${pk} (${table})`;
+    cosmographIndex[igraphId] = storeIndexOf.get(kuzuId) ?? igraphId;
   }
 
   return {
@@ -153,6 +170,7 @@ export function toCompactTopology(
         : parse.IgraphInput.weight
           ? Float64Array.from(parse.IgraphInput.weight)
           : undefined,
+    cosmographIndex,
     directed,
     topologyVersion: computeTopologyFingerprintFromInput(parse.IgraphInput),
   };
@@ -179,6 +197,10 @@ export function parseFromCompact(
     });
   }
 
+  const cosmographIndex =
+    compact.cosmographIndex ??
+    Int32Array.from({ length: n }, (_, index) => index);
+
   return {
     IgraphInput: {
       nodes: n,
@@ -190,13 +212,19 @@ export function parseFromCompact(
     KuzuToIgraphMap: KuzuToIgraph,
     IgraphToKuzuMap: IgraphToKuzu,
     nodesMap,
+    cosmographIndex,
+    labels: compact.labels,
   };
 }
 
 export function compactTransferList(
   compact: IgraphWorkerCompactTopology
 ): Transferable[] {
-  const list: Transferable[] = [compact.src.buffer, compact.dst.buffer];
+  const list: Transferable[] = [
+    compact.src.buffer,
+    compact.dst.buffer,
+    compact.cosmographIndex.buffer,
+  ];
   if (compact.weight) {
     list.push(compact.weight.buffer);
   }

@@ -2,7 +2,6 @@ import { useMemo } from "react";
 
 import { NodeScoreResultsPanel } from "../../components/node-score-results-panel";
 import { WhatThisMeansSection } from "../../components/what-this-means-section";
-
 import { createGraphAlgorithm, type GraphAlgorithmResult } from "../types";
 
 import type { LocalClusteringCoefficientOutputData } from "~/igraph/algorithms/Community/IgraphLocalClusteringCoefficient";
@@ -44,7 +43,9 @@ function LocalClusteringCoefficient(
 
         <div className="flex flex-col gap-1.5 text-sm">
           <div className="flex items-start justify-between gap-4">
-            <span className="text-typography-secondary">Global Coefficient:</span>
+            <span className="text-typography-secondary">
+              Global Coefficient:
+            </span>
             <span className="min-w-0 text-right font-medium text-typography-primary break-words">
               {global_coefficient.toFixed(2)}
             </span>
@@ -52,7 +53,7 @@ function LocalClusteringCoefficient(
           <div className="flex items-start justify-between gap-4">
             <span className="text-typography-secondary">Nodes Analyzed:</span>
             <span className="min-w-0 text-right font-medium text-typography-primary break-words">
-              {items.length}
+              {props.data.totalCount ?? items.length}
             </span>
           </div>
         </div>
@@ -63,6 +64,7 @@ function LocalClusteringCoefficient(
         title="Coefficients"
         scoreHeader="Coefficient"
         showRank={false}
+        totalCount={props.data.totalCount}
       />
 
       <WhatThisMeansSection>

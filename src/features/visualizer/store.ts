@@ -28,6 +28,8 @@ import {
   type LinkVisibilityDistanceRange,
   type NodeSizeScale,
 } from "./renderer/constant";
+import type { AlgorithmRunSummary } from "./compare/run-summary";
+import { summarizeAlgorithmResult } from "./compare/run-summary";
 import type {
   BaseGraphAlgorithm,
   BaseGraphAlgorithmResult,
@@ -40,12 +42,13 @@ import { controller } from "~/MainController";
 
 export type PreviousAlgorithmRun = {
   algorithm: BaseGraphAlgorithm;
-  response: GraphAlgorithmResult;
   title: string;
   /** Inputs the run was invoked with, so equal-titled runs stay distinguishable. */
   paramLabel: string;
   /** Graph state the run was computed against; a mismatch makes a diff misleading. */
   graphRevision: number;
+  /** Compact scores or membership. Output tables and color maps are not retained. */
+  summary: AlgorithmRunSummary;
 };
 
 /** Baselines older than this are dropped, keeping the picker short. */
@@ -58,6 +61,8 @@ export type DatabaseDrawerState = {
   /** Travels with the active run into `runHistory` once it is superseded. */
   activeParamLabel: string;
   activeGraphRevision: number;
+  /** Kuzu ids parallel to the active run's dense arrays, captured at commit. */
+  activeNodeIds: string[];
   layerSlice: LayerSliceState | null;
   /** Most recent first. */
   runHistory: PreviousAlgorithmRun[];
@@ -71,6 +76,7 @@ export const emptyDrawerState = (): DatabaseDrawerState => ({
   activeResponse: null,
   activeParamLabel: "",
   activeGraphRevision: 0,
+  activeNodeIds: [],
   layerSlice: null,
   runHistory: [],
   baselineIndex: 0,
@@ -531,6 +537,7 @@ export default class VisualizerStore {
     ) {
       drawer.runHistory = [];
       drawer.baselineIndex = 0;
+      drawer.activeNodeIds = [];
     }
   };
 
@@ -542,6 +549,7 @@ export default class VisualizerStore {
   ) => {
     if (this.database == null) return;
     const drawer = this.databaseDrawerStateMap[this.database.name];
+    const nodeIds = this.database.graph.nodes.map((node) => node.id);
 
     if (
       drawer.activeAlgorithm &&
@@ -552,10 +560,13 @@ export default class VisualizerStore {
       drawer.runHistory = [
         {
           algorithm: drawer.activeAlgorithm,
-          response: drawer.activeResponse as GraphAlgorithmResult,
           title: drawer.activeAlgorithm.title,
           paramLabel: drawer.activeParamLabel,
           graphRevision: drawer.activeGraphRevision,
+          summary: summarizeAlgorithmResult(
+            drawer.activeResponse as GraphAlgorithmResult,
+            drawer.activeNodeIds
+          ),
         },
         ...drawer.runHistory,
       ].slice(0, MAX_RUN_HISTORY);
@@ -566,6 +577,7 @@ export default class VisualizerStore {
     drawer.activeResponse = response;
     drawer.activeParamLabel = paramLabel;
     drawer.activeGraphRevision = this.graphRevision;
+    drawer.activeNodeIds = nodeIds;
     drawer.layerSlice = null;
     drawer.diffHighlight = false;
   };

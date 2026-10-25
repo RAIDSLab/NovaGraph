@@ -61,6 +61,8 @@ create_graph_from_ptrs -> globalGraph/globalWeights
 globalGraph/globalWeights -> Algorithm fn calls
 Algorithm fn calls -> JS/TS results
 
+Dense centrality returns `{ scores: Float64Array, sizes: Float32Array, mode, data }`. Community detection returns `{ membership: Int32Array, mode, data }` and does not build per-node name lists. Jaccard returns one `Float64Array` matrix. Missing-edge prediction returns the top 200 pairs as `from` / `to` / `prob` arrays. Buffers are `typed_memory_view(...).slice()` copies, so they are not aliases of the WASM heap. Path and query encodings still use object `colorMap`.
+
 Notes:
 - The error handler throws C++ exceptions instead of aborting, caught on the JS side.
 - Edges are batched via `igraph_vector_int_t` for performance.

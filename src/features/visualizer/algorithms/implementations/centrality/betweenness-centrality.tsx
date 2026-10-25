@@ -3,7 +3,6 @@ import { useMemo } from "react";
 import { ClickableNodeLabel } from "../../components/clickable-node-label";
 import { NodeScoreResultsPanel } from "../../components/node-score-results-panel";
 import { WhatThisMeansSection } from "../../components/what-this-means-section";
-
 import { createGraphAlgorithm, type GraphAlgorithmResult } from "../types";
 
 import type { BetweennessCentralityOutputData } from "~/igraph/algorithms/Centrality/IgraphBetweenessCentrality";
@@ -69,7 +68,7 @@ function BetweennessCentrality(
             <div className="flex items-start justify-between gap-4">
               <span className="text-typography-secondary">Nodes Analyzed:</span>
               <span className="min-w-0 text-right font-medium text-typography-primary break-words">
-                {items.length}
+                {props.data.totalCount ?? items.length}
               </span>
             </div>
           </div>
@@ -80,6 +79,7 @@ function BetweennessCentrality(
         items={items}
         title="Centralities"
         scoreHeader="Centrality"
+        totalCount={props.data.totalCount}
       />
 
       <WhatThisMeansSection>

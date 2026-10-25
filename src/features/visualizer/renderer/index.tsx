@@ -58,10 +58,12 @@ const GraphCanvas = observer(({ className }: { className?: string }) => {
     linkVisibilityDistanceFar,
     simulationDecay,
     autoPauseOnSimulationEnd,
+    graphRevision,
   } = useStore();
   const {
     activeResponse,
     activeAlgorithm,
+    activeGraphRevision,
     layerSlice,
     runHistory,
     baselineIndex,
@@ -72,16 +74,26 @@ const GraphCanvas = observer(({ className }: { className?: string }) => {
 
   const baseline = diffHighlight ? runHistory[baselineIndex] : undefined;
   const compareComputation = useCompareComputation({
-    previousResponse: baseline?.response,
+    previousSummary: baseline?.summary,
     previousAlgorithm: baseline?.algorithm,
+    previousRevisionMatches: baseline
+      ? baseline.graphRevision === graphRevision
+      : false,
     currentResponse: diffHighlight ? activeResponse : null,
     currentAlgorithm: activeAlgorithm,
+    currentRevisionMatches: activeGraphRevision === graphRevision,
     nodes,
   });
   const diffCategories = compareComputation?.diff.categories ?? null;
 
-  const { sizes, colors, mode } = useMemo(() => {
-    const result: { sizes: SizeMap; colors: ColorMap; mode: number } = {
+  const { sizes, colors, mode, nodeColorBuffer, nodeSizeBuffer } = useMemo(() => {
+    const result: {
+      sizes: SizeMap;
+      colors: ColorMap;
+      mode: number;
+      nodeColorBuffer?: Float32Array;
+      nodeSizeBuffer?: Float32Array;
+    } = {
       sizes: {},
       colors: {},
       mode: MODE.COLOR_SHADE_DEFAULT,
@@ -97,8 +109,10 @@ const GraphCanvas = observer(({ className }: { className?: string }) => {
     }
     if (!!activeResponse) {
       !!activeResponse.sizeMap && (result.sizes = activeResponse.sizeMap);
-      result.colors = activeResponse.colorMap;
+      result.colors = activeResponse.colorMap ?? {};
       result.mode = activeResponse.mode;
+      result.nodeColorBuffer = activeResponse.nodeColor;
+      result.nodeSizeBuffer = activeResponse.nodeSize;
     }
     return result;
   }, [activeResponse, layerSlice]);
@@ -139,6 +153,8 @@ const GraphCanvas = observer(({ className }: { className?: string }) => {
       mode,
       colors,
       sizes,
+      nodeColor: nodeColorBuffer,
+      nodeSize: nodeSizeBuffer,
       directed: database.graph.directed,
       diffCategories,
     }

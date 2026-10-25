@@ -223,7 +223,9 @@ export default class KuzuInMemoryAsync extends KuzuAsyncBaseService {
   /**
    * Execute a Cypher query asynchronously with automatic recovery
    */
-  async executeQuery(query: string) {
+  async executeQuery(
+    query: string
+  ): Promise<ReturnType<KuzuBaseService["executeQuery"]>> {
     super.checkInitialization();
 
     try {
@@ -246,6 +248,7 @@ export default class KuzuInMemoryAsync extends KuzuAsyncBaseService {
       // Transform worker result to match expected format
       return {
         success: result.success,
+        message: result.message,
         successQueries,
         failedQueries,
         nodes: graphState.nodes || [],

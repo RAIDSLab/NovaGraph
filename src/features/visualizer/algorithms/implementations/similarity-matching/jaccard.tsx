@@ -1,18 +1,22 @@
 import { Grid, type CellComponentProps } from "react-window";
+import { toast } from "sonner";
 
 import { createGraphAlgorithm, type GraphAlgorithmResult } from "../types";
 import { ClickableNodeLabel } from "../../components/clickable-node-label";
 import { FlexibleScrollPanel } from "../../components/flexible-scroll-panel";
 import { WhatThisMeansSection } from "../../components/what-this-means-section";
 
+import { validateJaccardNodes } from "./jaccard-validator";
+
 import { createAlgorithmSelectInput } from "~/features/visualizer/inputs";
+import { JACCARD_MAX_NODES } from "~/features/visualizer/result-caps";
 import type { JaccardSimilarityOutputData } from "~/igraph/algorithms/Misc/IgraphJaccardSimilarity";
 
 export const jaccardSimilarity =
   createGraphAlgorithm<JaccardSimilarityOutputData>({
     title: "Jaccard Similarity",
     description:
-      "Measures the similarity between two sets of nodes. Enter at least 2 nodes to compare.",
+      "Measures the similarity between two sets of nodes. Enter 2 to 32 nodes to compare.",
     inputs: [
       createAlgorithmSelectInput({
         id: "jaccard-nodes",
@@ -22,14 +26,13 @@ export const jaccardSimilarity =
         multiple: true,
         required: true,
         validator: (value) => {
-          if (value.length > 1) {
-            return { success: true };
-          } else {
-            return {
-              success: false,
-              message: "Enter at least 2 nodes to compare.",
-            };
+          const result = validateJaccardNodes(value);
+          if (!result.success && value.length > JACCARD_MAX_NODES) {
+            toast.error(result.message ?? "Too many nodes.", {
+              id: "jaccard-node-cap",
+            });
           }
+          return result;
         },
       }),
     ],
@@ -45,32 +48,32 @@ function Jaccard(props: GraphAlgorithmResult<JaccardSimilarityOutputData>) {
     <div className="flex h-full min-h-0 flex-col gap-2">
       <div className="shrink-0 space-y-2">
         <p className="font-medium text-sm text-positive">
-        ✓ Jaccard Similarity completed successfully
-      </p>
+          ✓ Jaccard Similarity completed successfully
+        </p>
 
-      {/* Statistics */}
-      <div className="flex flex-col gap-1.5 text-sm">
-        <div className="flex items-start justify-between gap-4">
-          <span className="text-typography-secondary">Source:</span>
-          <span className="min-w-0 text-right font-medium text-typography-primary break-words">
-            {maxSimilarity.node1}
-          </span>
+        {/* Statistics */}
+        <div className="flex flex-col gap-1.5 text-sm">
+          <div className="flex items-start justify-between gap-4">
+            <span className="text-typography-secondary">Source:</span>
+            <span className="min-w-0 text-right font-medium text-typography-primary break-words">
+              {maxSimilarity.node1}
+            </span>
+          </div>
+          <div className="flex items-start justify-between gap-4">
+            <span className="text-typography-secondary">Target:</span>
+            <span className="min-w-0 text-right font-medium text-typography-primary break-words">
+              {maxSimilarity.node2}
+            </span>
+          </div>
+          <div className="flex items-start justify-between gap-4">
+            <span className="text-typography-secondary">Max Similarity:</span>
+            <span className="min-w-0 text-right font-medium text-typography-primary break-words">
+              {maxSimilarity.similarity}
+            </span>
+          </div>
         </div>
-        <div className="flex items-start justify-between gap-4">
-          <span className="text-typography-secondary">Target:</span>
-          <span className="min-w-0 text-right font-medium text-typography-primary break-words">
-            {maxSimilarity.node2}
-          </span>
-        </div>
-        <div className="flex items-start justify-between gap-4">
-          <span className="text-typography-secondary">Max Similarity:</span>
-          <span className="min-w-0 text-right font-medium text-typography-primary break-words">
-            {maxSimilarity.similarity}
-          </span>
-        </div>
-      </div>
 
-      {/* Similarity Matrix */}
+        {/* Similarity Matrix */}
       </div>
       <div className="flex min-h-0 flex-1 flex-col gap-3 border-t border-t-border pt-3 isolate">
         <h3 className="shrink-0 font-semibold">Similarity Matrix</h3>

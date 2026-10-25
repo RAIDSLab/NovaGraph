@@ -1,9 +1,9 @@
 import { useDynamicRowHeight, type RowComponentProps } from "react-window";
+import { ChevronRight } from "lucide-react";
+
 import { ClickableNodeLabel } from "../../components/clickable-node-label";
 import { VirtualizedListPanel } from "../../components/virtualized-list-panel";
 import { WhatThisMeansSection } from "../../components/what-this-means-section";
-import { ChevronRight } from "lucide-react";
-
 import { createGraphAlgorithm, type GraphAlgorithmResult } from "../types";
 
 import { wccSliceSteps } from "~/features/visualizer/layer-slice";
@@ -48,11 +48,11 @@ function WCC(props: GraphAlgorithmResult<WCCOutputData>) {
       <div className="flex min-h-0 flex-1 flex-col gap-3 pt-3 border-t border-t-border">
         <h3 className="shrink-0 font-semibold">Components</h3>
         <VirtualizedListPanel
-            rowComponent={WCCRowComponent}
-            rowCount={components.length}
-            rowHeight={rowHeight}
-            rowProps={{ components }}
-          />
+          rowComponent={WCCRowComponent}
+          rowCount={components.length}
+          rowHeight={rowHeight}
+          rowProps={{ components }}
+        />
       </div>
 
       <WhatThisMeansSection>
@@ -109,19 +109,24 @@ function WCCRowComponent({
           <div className="flex items-center gap-2">
             <p className="text-sm font-semibold">Component {index + 1}</p>
             <span className="px-3 py-1.5 rounded-md text-xs bg-primary-low text-primary">
-              {component.length} nodes
+              {component.size} nodes
             </span>
           </div>
           <ChevronRight />
         </CollapsibleTrigger>
         <CollapsibleContent className="px-3 py-2 flex flex-wrap gap-1">
-          {component.map((c, i) => (
+          {component.members.map((c, i) => (
             <ClickableNodeLabel
               key={`${index}-${i}-${c}`}
               label={c}
               variant="chip"
             />
           ))}
+          {component.truncated ? (
+            <span className="w-full text-xs text-typography-secondary">
+              Showing {component.members.length} of {component.size} members
+            </span>
+          ) : null}
         </CollapsibleContent>
       </Collapsible>
     </div>

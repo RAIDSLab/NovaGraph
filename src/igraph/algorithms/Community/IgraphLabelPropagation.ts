@@ -3,41 +3,26 @@ import type {
   GraphModule,
   KuzuToIgraphParseResult,
 } from "../../types";
-import { createMapIdBack, mapColorMapIds } from "../../utils/mapIdBack";
+import {
+  parseMembershipResult,
+  type CommunityGroup,
+} from "../../utils/denseResult";
 
-import type { GraphNode } from "~/features/visualizer/types";
 import { runTimedIgraphAlgorithm } from "~/igraph/utils/runIgraphAlgo";
 import type { AlgorithmTimedResult } from "~/igraph/utils/runIgraphAlgo";
 
-export type LabelPropagationOutputData<T = string> = {
-  algorithm: string;
-  communities: T[][]; // index = community id, value = node-name[]
+export type LabelPropagationOutputData = {
+  algorithm?: string;
+  communities: CommunityGroup[];
+  membership?: Int32Array;
+  shownCount?: number;
+  totalCount?: number;
+  truncated?: boolean;
 };
 
-export type LabelPropagationResult<T = string> = BaseGraphAlgorithmResult & {
-  data: LabelPropagationOutputData<T>;
+export type LabelPropagationResult = BaseGraphAlgorithmResult & {
+  data: LabelPropagationOutputData;
 };
-
-function _parseResult(
-  IgraphToKuzu: Map<number, string>,
-  nodesMap: Map<string, GraphNode>,
-  algorithmResult: LabelPropagationResult<number>
-): LabelPropagationResult {
-  const { mapIdBack, mapLabelBack } = createMapIdBack(IgraphToKuzu, nodesMap);
-
-  const { data, mode, colorMap = {} } = algorithmResult;
-
-  return {
-    mode,
-    colorMap: mapColorMapIds(colorMap, mapIdBack),
-    data: {
-      algorithm: data.algorithm,
-      communities: data.communities.map((communityGroup) =>
-        communityGroup.map((communityItem) => mapLabelBack(communityItem))
-      ),
-    },
-  };
-}
 
 export async function igraphLabelPropagation(
   igraphMod: GraphModule,
@@ -45,13 +30,12 @@ export async function igraphLabelPropagation(
 ): Promise<AlgorithmTimedResult<LabelPropagationResult>> {
   return runTimedIgraphAlgorithm(
     igraphMod,
-    (m) =>
-    m.label_propagation(),
+    (m) => m.label_propagation(),
     (wasmResult) =>
-      _parseResult(
-        graphData.IgraphToKuzuMap,
-        graphData.nodesMap,
-        wasmResult
-      )
+      parseMembershipResult(
+        graphData,
+        wasmResult,
+        "communities"
+      ) as LabelPropagationResult
   );
 }

@@ -81,9 +81,11 @@ function PageRank(props: GraphAlgorithmResult<PageRankOutputData>) {
                 </span>
               </div>
               <div className="flex items-start justify-between gap-4">
-                <span className="text-typography-secondary">Nodes Analyzed:</span>
+                <span className="text-typography-secondary">
+                  Nodes Analyzed:
+                </span>
                 <span className="min-w-0 text-right font-medium text-typography-primary break-words">
-                  {items.length}
+                  {props.data.totalCount ?? items.length}
                 </span>
               </div>
             </div>
@@ -96,14 +98,15 @@ function PageRank(props: GraphAlgorithmResult<PageRankOutputData>) {
           title="Centralities"
           scoreHeader="Centrality"
           formatScore={(score) => score.toFixed(4)}
+          totalCount={props.data.totalCount}
         />
       }
       footer={
         <ul className="text-typography-secondary text-sm list-disc list-inside space-y-1">
           <li>
             PageRank models a random surfer who follows links with probability{" "}
-            <span className="font-medium">{Number(damping).toFixed(4)}</span> and
-            “teleports” otherwise, nodes with more{" "}
+            <span className="font-medium">{Number(damping).toFixed(4)}</span>{" "}
+            and “teleports” otherwise, nodes with more{" "}
             <span className="font-medium">high-quality incoming links</span>{" "}
             score higher.
           </li>

@@ -123,6 +123,7 @@ import {
   type WorkerBenchmarkTiming,
 } from "../benchmark-timing";
 import { decidePrepareGraph } from "../utils/prepareGraphCache";
+import { collectResultTransfers } from "../utils/collectTransfers";
 import { parseFromCompact } from "../utils/parseKuzuToIgraphInput";
 import type {
   AlgorithmSegmentTiming,
@@ -515,8 +516,21 @@ const runAlgorithm = async (
   return { result, benchmarkTiming };
 };
 
-const postResponse = (response: IgraphWorkerResponse) => {
-  self.postMessage(response);
+const postResponse = (
+  response: IgraphWorkerResponse,
+  transfer?: Transferable[]
+) => {
+  // Dedicated workers accept a transfer list. The DOM lib types `self` as
+  // Window, whose postMessage takes a target origin instead.
+  const post = self.postMessage as (
+    message: IgraphWorkerResponse,
+    transfer?: Transferable[]
+  ) => void;
+  if (transfer?.length) {
+    post(response, transfer);
+    return;
+  }
+  post(response);
 };
 
 self.onmessage = async (
@@ -534,7 +548,10 @@ self.onmessage = async (
       case "runAlgorithm": {
         const payload = event.data as IgraphWorkerMessage<"runAlgorithm">;
         const result = await runAlgorithm(payload.data);
-        postResponse({ id, type, data: result });
+        postResponse(
+          { id, type, data: result },
+          collectResultTransfers(result.result)
+        );
         break;
       }
       case "dispose": {

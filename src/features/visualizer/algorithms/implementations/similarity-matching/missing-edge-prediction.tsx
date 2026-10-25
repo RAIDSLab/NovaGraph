@@ -1,8 +1,8 @@
 import { useDynamicRowHeight, type RowComponentProps } from "react-window";
+
 import { ClickableNodeLabel } from "../../components/clickable-node-label";
 import { VirtualizedListPanel } from "../../components/virtualized-list-panel";
 import { WhatThisMeansSection } from "../../components/what-this-means-section";
-
 import { createGraphAlgorithm, type GraphAlgorithmResult } from "../types";
 
 import type { MissingEdgePredictionOutputData } from "~/igraph/algorithms/Misc/IgraphMissingEdgePrediction";
@@ -56,8 +56,11 @@ function MissingEdgePrediction(
 
       {/* Statistics */}
       <p className="text-sm text-typography-secondary">
-        Missing Edge Found:{" "}
-        <b className="text-typography-primary">{predictedEdges.length}</b>
+        Missing edges:{" "}
+        <b className="text-typography-primary">
+          showing {props.data.shownCount ?? predictedEdges.length} of{" "}
+          {props.data.totalCount ?? predictedEdges.length}
+        </b>
       </p>
 
       {/* Predicted Edges */}

@@ -55,6 +55,8 @@ export type IgraphWorkerCompactTopology = {
   src: Int32Array;
   dst: Int32Array;
   weight?: Float64Array;
+  /** igraph vertex → index in the Store node array. */
+  cosmographIndex: Int32Array;
   directed: boolean;
   topologyVersion: string;
 };

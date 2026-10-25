@@ -3,7 +3,6 @@ import { useMemo } from "react";
 import { ClickableNodeLabel } from "../../components/clickable-node-label";
 import { NodeScoreResultsPanel } from "../../components/node-score-results-panel";
 import { WhatThisMeansSection } from "../../components/what-this-means-section";
-
 import { createGraphAlgorithm, type GraphAlgorithmResult } from "../types";
 
 import type { HarmonicCentralityOutputData } from "~/igraph/algorithms/Centrality/IgraphHarmonicCentrality";
@@ -69,7 +68,7 @@ function HarmonicCentrality(
             <div className="flex items-start justify-between gap-4">
               <span className="text-typography-secondary">Nodes Analyzed:</span>
               <span className="min-w-0 text-right font-medium text-typography-primary break-words">
-                {items.length}
+                {props.data.totalCount ?? items.length}
               </span>
             </div>
           </div>
@@ -80,6 +79,7 @@ function HarmonicCentrality(
         items={items}
         title="Centralities"
         scoreHeader="Centrality"
+        totalCount={props.data.totalCount}
       />
 
       <WhatThisMeansSection>
@@ -99,8 +99,9 @@ function HarmonicCentrality(
           </li>
           {top && (
             <li>
-              Top node is <ClickableNodeLabel label={top.node} variant="inline" />{" "}
-              with centrality of{" "}
+              Top node is{" "}
+              <ClickableNodeLabel label={top.node} variant="inline" /> with
+              centrality of{" "}
               <span className="font-medium">{top.score.toFixed(2)}</span>.
             </li>
           )}

@@ -1,9 +1,9 @@
 import { useDynamicRowHeight, type RowComponentProps } from "react-window";
+import { ChevronRight } from "lucide-react";
+
 import { ClickableNodeLabel } from "../../components/clickable-node-label";
 import { VirtualizedListPanel } from "../../components/virtualized-list-panel";
 import { WhatThisMeansSection } from "../../components/what-this-means-section";
-import { ChevronRight } from "lucide-react";
-
 import { createGraphAlgorithm, type GraphAlgorithmResult } from "../types";
 
 import type { LeidenOutputData } from "~/igraph/algorithms/Community/IgraphLeiden";
@@ -53,26 +53,26 @@ function Leiden(props: GraphAlgorithmResult<LeidenOutputData>) {
     <div className="flex h-full min-h-0 flex-col gap-2">
       <div className="shrink-0 space-y-2">
         <p className="font-medium text-sm text-positive">
-        ✓ Leiden Algorithm completed successfully
-      </p>
+          ✓ Leiden Algorithm completed successfully
+        </p>
 
-      {/* Statistics */}
-      <div className="flex flex-col gap-1.5 text-sm">
-        <div className="flex items-start justify-between gap-4">
-          <span className="text-typography-secondary">Modularity:</span>
-          <span className="min-w-0 text-right font-medium text-typography-primary break-words">
-            {modularity.toFixed(2)}
-          </span>
+        {/* Statistics */}
+        <div className="flex flex-col gap-1.5 text-sm">
+          <div className="flex items-start justify-between gap-4">
+            <span className="text-typography-secondary">Modularity:</span>
+            <span className="min-w-0 text-right font-medium text-typography-primary break-words">
+              {modularity.toFixed(2)}
+            </span>
+          </div>
+          <div className="flex items-start justify-between gap-4">
+            <span className="text-typography-secondary">Quality:</span>
+            <span className="min-w-0 text-right font-medium text-typography-primary break-words">
+              {quality.toFixed(2)}
+            </span>
+          </div>
         </div>
-        <div className="flex items-start justify-between gap-4">
-          <span className="text-typography-secondary">Quality:</span>
-          <span className="min-w-0 text-right font-medium text-typography-primary break-words">
-            {quality.toFixed(2)}
-          </span>
-        </div>
-      </div>
 
-      {/* Communities */}
+        {/* Communities */}
       </div>
       <div className="flex min-h-0 flex-1 flex-col gap-3 pt-3 border-t border-t-border">
         <h3 className="shrink-0 font-semibold">Communities</h3>
@@ -141,19 +141,24 @@ function LeidenCommunityRowComponent({
           <div className="flex items-center gap-2">
             <p className="text-sm font-semibold">Community {index + 1}</p>
             <span className="px-3 py-1.5 rounded-md text-xs bg-primary-low text-primary">
-              {community.length} nodes
+              {community.size} nodes
             </span>
           </div>
           <ChevronRight />
         </CollapsibleTrigger>
         <CollapsibleContent className="px-3 py-2 flex flex-wrap gap-1">
-          {community.map((c, i) => (
+          {community.members.map((c, i) => (
             <ClickableNodeLabel
               key={`${index}-${i}-${c}`}
               label={c}
               variant="chip"
             />
           ))}
+          {community.truncated ? (
+            <span className="w-full text-xs text-typography-secondary">
+              Showing {community.members.length} of {community.size} members
+            </span>
+          ) : null}
         </CollapsibleContent>
       </Collapsible>
     </div>

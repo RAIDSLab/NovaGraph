@@ -5,6 +5,7 @@ import {
   queryResultColorMapExtraction,
   processQueryResult,
 } from "../helpers/KuzuQueryResultExtractor";
+import { withTruncationNote } from "../helpers/cap-query-rows";
 import {
   createSchemaQuery,
   createNodeQuery,
@@ -173,6 +174,8 @@ export default abstract class KuzuBaseService {
     const successQueries: SuccessQueryResult[] = [];
     const failedQueries: ErrorQueryResult[] = [];
     let allSuccess = true;
+    let truncated = false;
+    let truncatedTotal = 0;
     let colorMap: ColorMap = {};
     let resultType = "graph";
 
@@ -188,6 +191,10 @@ export default abstract class KuzuBaseService {
       const queryResult = processQueryResult(currentResult);
       if (queryResult.success) {
         successQueries.push(queryResult);
+        if (queryResult.truncated) {
+          truncated = true;
+          truncatedTotal = Math.max(truncatedTotal, queryResult.totalCount ?? 0);
+        }
       } else {
         allSuccess = false;
         failedQueries.push(queryResult);
@@ -215,9 +222,13 @@ export default abstract class KuzuBaseService {
       successQueries: successQueries,
       failedQueries: failedQueries,
       success: allSuccess,
-      message: allSuccess
-        ? `All queries succeeded`
-        : `Some queries failed. Check results for details.`,
+      message: withTruncationNote(
+        allSuccess
+          ? `All queries succeeded`
+          : `Some queries failed. Check results for details.`,
+        truncated,
+        truncatedTotal
+      ),
       nodes: nodes,
       edges: edges,
       nodeTables,

@@ -3,17 +3,20 @@ import type {
   GraphModule,
   KuzuToIgraphParseResult,
 } from "../../types";
-import { createMapIdBack, mapColorMapIds } from "../../utils/mapIdBack";
+import { parseScoreResult } from "../../utils/denseResult";
 
-import { _parseCentralities, type CentralityItem } from "./util";
+import type { CentralityItem } from "./util";
 
 import { runTimedIgraphAlgorithm } from "~/igraph/utils/runIgraphAlgo";
 import type { AlgorithmTimedResult } from "~/igraph/utils/runIgraphAlgo";
-import type { GraphNode } from "~/features/visualizer/types";
 
 export type BetweennessCentralityOutputData<T = string> = {
   algorithm: string;
   centralities: CentralityItem<T>[];
+  scores?: Float64Array;
+  shownCount?: number;
+  totalCount?: number;
+  truncated?: boolean;
 };
 
 export type BetweennessCentralityResult<T = string> =
@@ -21,39 +24,18 @@ export type BetweennessCentralityResult<T = string> =
     data: BetweennessCentralityOutputData<T>;
   };
 
-function _parseResult(
-  IgraphToKuzu: Map<number, string>,
-  nodesMap: Map<string, GraphNode>,
-  algorithmResult: BetweennessCentralityResult<number>
-): BetweennessCentralityResult {
-  const { mapIdBack, mapLabelBack } = createMapIdBack(IgraphToKuzu, nodesMap);
-
-  const { data, mode, colorMap = {}, sizeMap = {} } = algorithmResult;
-
-  return {
-    mode,
-    colorMap: mapColorMapIds(colorMap, mapIdBack),
-    sizeMap: mapColorMapIds(sizeMap, mapIdBack),
-    data: {
-      algorithm: data.algorithm,
-      centralities: _parseCentralities(data.centralities, mapLabelBack),
-    },
-  };
-}
-
 export async function igraphBetweennessCentrality(
   igraphMod: GraphModule,
   graphData: KuzuToIgraphParseResult
 ): Promise<AlgorithmTimedResult<BetweennessCentralityResult>> {
   return runTimedIgraphAlgorithm(
     igraphMod,
-    (m) =>
-    m.betweenness_centrality(),
+    (m) => m.betweenness_centrality(),
     (wasmResult) =>
-      _parseResult(
-        graphData.IgraphToKuzuMap,
-        graphData.nodesMap,
-        wasmResult
-      )
+      parseScoreResult(graphData, wasmResult, {
+        listKey: "centralities",
+        valueKey: "centrality",
+        visual: "size",
+      }) as BetweennessCentralityResult
   );
 }

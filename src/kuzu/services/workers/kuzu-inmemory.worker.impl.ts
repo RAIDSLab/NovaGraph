@@ -8,6 +8,7 @@ import kuzu from "kuzu-wasm/sync";
 
 import { snapshotGraphState } from "../../helpers/KuzuQueryExecutor";
 import { queryResultColorMapExtraction } from "../../helpers/KuzuQueryResultExtractor";
+import { capQueryRows, withTruncationNote } from "../../helpers/cap-query-rows";
 
 const PERSIST_DIR = "kuzu_inmemory";
 const DEFAULT_DB_FILE = "database.kuzu";
@@ -139,7 +140,14 @@ function processQueryResult(result: any) {
       try {
         const fetched = result.getAllObjects();
         if (Array.isArray(fetched)) {
-          objects = fetched;
+          const capped = capQueryRows(fetched);
+          objects = capped.rows;
+          return {
+            success: true,
+            objects,
+            truncated: capped.truncated,
+            totalCount: capped.totalCount,
+          };
         }
       } catch (err) {
         console.warn("[Worker] getAllObjects failed; treating as empty:", err);
@@ -260,6 +268,8 @@ self.onmessage = async (e: MessageEvent<WorkerMessage>) => {
         const successQueries: any[] = [];
         const failedQueries: any[] = [];
         let allSuccess = true;
+        let truncated = false;
+        let truncatedTotal = 0;
         let colorMap = {};
         let resultType = "graph";
 
@@ -267,6 +277,13 @@ self.onmessage = async (e: MessageEvent<WorkerMessage>) => {
           const queryResult = processQueryResult(currentResult);
           if (queryResult.success) {
             successQueries.push(queryResult);
+            if (queryResult.truncated) {
+              truncated = true;
+              truncatedTotal = Math.max(
+                truncatedTotal,
+                queryResult.totalCount ?? 0
+              );
+            }
           } else {
             allSuccess = false;
             failedQueries.push(queryResult);
@@ -305,6 +322,13 @@ self.onmessage = async (e: MessageEvent<WorkerMessage>) => {
           type,
           data: {
             success: allSuccess,
+            message: withTruncationNote(
+              allSuccess
+                ? "All queries succeeded"
+                : failureMessage,
+              truncated,
+              truncatedTotal
+            ),
             successQueries,
             failedQueries,
             nodes: graphState.nodes,

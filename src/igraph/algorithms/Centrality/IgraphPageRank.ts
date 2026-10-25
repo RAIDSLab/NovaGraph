@@ -3,18 +3,21 @@ import type {
   GraphModule,
   KuzuToIgraphParseResult,
 } from "../../types";
-import { createMapIdBack, mapColorMapIds } from "../../utils/mapIdBack";
+import { parseScoreResult } from "../../utils/denseResult";
 
-import { _parseCentralities, type CentralityItem } from "./util";
+import type { CentralityItem } from "./util";
 
 import { runTimedIgraphAlgorithm } from "~/igraph/utils/runIgraphAlgo";
 import type { AlgorithmTimedResult } from "~/igraph/utils/runIgraphAlgo";
-import type { GraphNode } from "~/features/visualizer/types";
 
 export type PageRankOutputData<T = string> = {
   algorithm: string;
   damping: string;
   centralities: CentralityItem<T>[];
+  scores?: Float64Array;
+  shownCount?: number;
+  totalCount?: number;
+  truncated?: boolean;
 };
 
 export type PageRankResult<T = string> = BaseGraphAlgorithmResult & {
@@ -22,24 +25,14 @@ export type PageRankResult<T = string> = BaseGraphAlgorithmResult & {
 };
 
 function _parseResult(
-  IgraphToKuzu: Map<number, string>,
-  nodesMap: Map<string, GraphNode>,
-  algorithmResult: PageRankResult<number>
+  graphData: KuzuToIgraphParseResult,
+  algorithmResult: Parameters<typeof parseScoreResult>[1]
 ): PageRankResult {
-  const { mapIdBack, mapLabelBack } = createMapIdBack(IgraphToKuzu, nodesMap);
-
-  const { data, mode, colorMap = {}, sizeMap = {} } = algorithmResult;
-
-  return {
-    mode,
-    colorMap: mapColorMapIds(colorMap, mapIdBack),
-    sizeMap: mapColorMapIds(sizeMap, mapIdBack),
-    data: {
-      algorithm: data.algorithm,
-      damping: data.damping,
-      centralities: _parseCentralities(data.centralities, mapLabelBack),
-    },
-  };
+  return parseScoreResult(graphData, algorithmResult, {
+    listKey: "centralities",
+    valueKey: "centrality",
+    visual: "size",
+  }) as PageRankResult;
 }
 
 export async function igraphPageRank(
@@ -49,13 +42,7 @@ export async function igraphPageRank(
 ): Promise<AlgorithmTimedResult<PageRankResult>> {
   return runTimedIgraphAlgorithm(
     igraphMod,
-    (m) =>
-    m.pagerank(damping),
-    (wasmResult) =>
-      _parseResult(
-        graphData.IgraphToKuzuMap,
-        graphData.nodesMap,
-        wasmResult
-      )
+    (m) => m.pagerank(damping),
+    (wasmResult) => _parseResult(graphData, wasmResult)
   );
 }

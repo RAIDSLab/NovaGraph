@@ -4,6 +4,7 @@ import type { BaseGraphAlgorithm } from "../algorithms/implementations";
 import { buildLabelToIdMap } from "../layer-slice";
 import type { GraphNode, VisualizationResponse } from "../types";
 
+import type { AlgorithmRunSummary } from "./run-summary";
 import {
   agreedPartitionNodes,
   buildNodeScoreDiffOverlay,
@@ -17,6 +18,8 @@ import {
   extractPartitions,
   getCompareDescriptor,
   isSameMetric,
+  materializeNodeScores,
+  materializePartitions,
   resultData,
   type CompareKind,
   type CompareSubject,
@@ -34,21 +37,81 @@ export type CompareComputation = {
 };
 
 export type CompareInput = {
-  previousResponse: VisualizationResponse | null | undefined;
-  previousAlgorithm: BaseGraphAlgorithm | null | undefined;
-  currentResponse: VisualizationResponse | null | undefined;
-  currentAlgorithm: BaseGraphAlgorithm | null | undefined;
+  previousResponse?: VisualizationResponse | null;
+  previousSummary?: AlgorithmRunSummary | null;
+  previousAlgorithm?: BaseGraphAlgorithm | null;
+  previousRevisionMatches?: boolean;
+  currentResponse?: VisualizationResponse | null;
+  currentAlgorithm?: BaseGraphAlgorithm | null;
+  currentRevisionMatches?: boolean;
   nodes: GraphNode[];
 };
+
+function subjectScores(
+  subject: CompareSubject,
+  nodes: GraphNode[]
+): { scores: ReturnType<typeof extractNodeScores>; missingLabels: string[] } {
+  const summary = subject.summary;
+  if (summary?.scores) {
+    return materializeNodeScores(
+      summary.scores,
+      summary.nodeIds,
+      nodes,
+      subject.revisionMatches === true
+    );
+  }
+  const data = resultData(subject.response);
+  if (data?.scores instanceof Float64Array) {
+    return materializeNodeScores(
+      data.scores,
+      undefined,
+      nodes,
+      subject.revisionMatches !== false
+    );
+  }
+  return { scores: extractNodeScores(data), missingLabels: [] };
+}
+
+function subjectPartitions(subject: CompareSubject, nodes: GraphNode[]) {
+  const summary = subject.summary;
+  if (summary?.membership) {
+    return materializePartitions(
+      summary.membership,
+      summary.nodeIds,
+      nodes,
+      subject.revisionMatches === true,
+      summary.modularity,
+      summary.quality
+    );
+  }
+  const data = resultData(subject.response);
+  if (data?.membership instanceof Int32Array) {
+    return materializePartitions(
+      data.membership,
+      undefined,
+      nodes,
+      subject.revisionMatches !== false,
+      typeof data.modularity === "number" ? data.modularity : undefined,
+      typeof data.quality === "number" ? data.quality : undefined
+    );
+  }
+  return {
+    meta: extractPartitions(data),
+    missingLabels: [] as string[],
+  };
+}
 
 function computeCompare(input: CompareInput): CompareComputation | null {
   const previous: CompareSubject = {
     response: input.previousResponse,
+    summary: input.previousSummary,
     algorithm: input.previousAlgorithm,
+    revisionMatches: input.previousRevisionMatches,
   };
   const current: CompareSubject = {
     response: input.currentResponse,
     algorithm: input.currentAlgorithm,
+    revisionMatches: input.currentRevisionMatches,
   };
 
   if (!canCompare(previous, current)) return null;
@@ -56,19 +119,18 @@ function computeCompare(input: CompareInput): CompareComputation | null {
   const descriptor = getCompareDescriptor(current);
   if (!descriptor) return null;
 
-  const prevData = resultData(previous.response);
-  const currData = resultData(current.response);
-  if (!prevData || !currData) return null;
-
   const labelToId = buildLabelToIdMap(input.nodes);
 
   if (descriptor.kind === "node-score") {
-    const prevScores = extractNodeScores(prevData);
-    const currScores = extractNodeScores(currData);
-    const nodeScore = compareNodeScores(prevScores, currScores);
+    const prevScores = subjectScores(previous, input.nodes);
+    const currScores = subjectScores(current, input.nodes);
+    const nodeScore = compareNodeScores(prevScores.scores, currScores.scores);
     const diff = buildNodeScoreDiffOverlay(nodeScore, labelToId);
-    // Baseline-only labels never reach the diff rows' resolution path.
-    diff.missingLabels.push(...missingScoreLabels(prevScores, labelToId));
+    diff.missingLabels.push(
+      ...prevScores.missingLabels,
+      ...currScores.missingLabels,
+      ...missingScoreLabels(prevScores.scores, labelToId)
+    );
 
     return {
       kind: "node-score",
@@ -82,15 +144,17 @@ function computeCompare(input: CompareInput): CompareComputation | null {
     };
   }
 
-  const prevPartitions = extractPartitions(prevData);
-  const partition = comparePartitions(
-    prevPartitions,
-    extractPartitions(currData)
-  );
+  const prevPartitions = subjectPartitions(previous, input.nodes);
+  const currPartitions = subjectPartitions(current, input.nodes);
+  const partition = comparePartitions(prevPartitions.meta, currPartitions.meta);
   const diff = buildPartitionDiffOverlay(
     partition,
-    agreedPartitionNodes(prevPartitions.partitions, partition),
+    agreedPartitionNodes(prevPartitions.meta.partitions, partition),
     labelToId
+  );
+  diff.missingLabels.push(
+    ...prevPartitions.missingLabels,
+    ...currPartitions.missingLabels
   );
 
   return {
@@ -114,9 +178,12 @@ export function useCompareComputation(
 ): CompareComputation | null {
   const {
     previousResponse,
+    previousSummary,
     previousAlgorithm,
+    previousRevisionMatches,
     currentResponse,
     currentAlgorithm,
+    currentRevisionMatches,
     nodes,
   } = input;
 
@@ -124,16 +191,22 @@ export function useCompareComputation(
     () =>
       computeCompare({
         previousResponse,
+        previousSummary,
         previousAlgorithm,
+        previousRevisionMatches,
         currentResponse,
         currentAlgorithm,
+        currentRevisionMatches,
         nodes,
       }),
     [
       previousResponse,
+      previousSummary,
       previousAlgorithm,
+      previousRevisionMatches,
       currentResponse,
       currentAlgorithm,
+      currentRevisionMatches,
       nodes,
     ]
   );

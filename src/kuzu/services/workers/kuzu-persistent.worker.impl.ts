@@ -12,6 +12,7 @@ import {
   validateSchemaPreflight,
 } from "../../helpers/KuzuQueryExecutor";
 import { queryResultColorMapExtraction } from "../../helpers/KuzuQueryResultExtractor";
+import { capQueryRows, withTruncationNote } from "../../helpers/cap-query-rows";
 import type { DatabaseMetadata } from "../KuzuDatabaseRecovery";
 
 import type {
@@ -231,11 +232,16 @@ function processWorkerQueryResult(result: any) {
   const columnTypes = safeReadArray(result.getColumnTypes);
 
   let nodes: any[] = [];
+  let truncated = false;
+  let totalCount = 0;
   if (typeof result.getAllObjects === "function") {
     try {
       const objects = result.getAllObjects();
       if (Array.isArray(objects)) {
-        nodes = objects;
+        const capped = capQueryRows(objects);
+        nodes = capped.rows;
+        truncated = capped.truncated;
+        totalCount = capped.totalCount;
       }
     } catch (error) {
       // DDL statements frequently throw here – just log and continue
@@ -252,6 +258,8 @@ function processWorkerQueryResult(result: any) {
     objects: nodes,
     columnNames,
     columnTypes,
+    truncated,
+    totalCount,
   };
 }
 
@@ -495,6 +503,8 @@ self.onmessage = async (e: MessageEvent<WorkerMessage>) => {
         const successQueries: any[] = [];
         const failedQueries: any[] = [];
         let allSuccess = true;
+        let truncated = false;
+        let truncatedTotal = 0;
         let colorMap: ColorMap = {};
         let resultType = "graph";
 
@@ -515,6 +525,13 @@ self.onmessage = async (e: MessageEvent<WorkerMessage>) => {
           const queryResult = processWorkerQueryResult(currentResult);
           if (queryResult.success) {
             successQueries.push(queryResult);
+            if (queryResult.truncated) {
+              truncated = true;
+              truncatedTotal = Math.max(
+                truncatedTotal,
+                queryResult.totalCount ?? 0
+              );
+            }
           } else {
             allSuccess = false;
             failedQueries.push(queryResult);
@@ -549,9 +566,13 @@ self.onmessage = async (e: MessageEvent<WorkerMessage>) => {
             success: allSuccess,
             successQueries,
             failedQueries,
-            message: allSuccess
-              ? `All queries succeeded`
-              : `Some queries failed. Check results for details.`,
+            message: withTruncationNote(
+              allSuccess
+                ? `All queries succeeded`
+                : `Some queries failed. Check results for details.`,
+              truncated,
+              truncatedTotal
+            ),
             nodes,
             edges,
             nodeTables,

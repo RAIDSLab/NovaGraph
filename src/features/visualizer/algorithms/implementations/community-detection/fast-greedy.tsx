@@ -1,9 +1,9 @@
 import { useDynamicRowHeight, type RowComponentProps } from "react-window";
+import { ChevronRight } from "lucide-react";
+
 import { ClickableNodeLabel } from "../../components/clickable-node-label";
 import { VirtualizedListPanel } from "../../components/virtualized-list-panel";
 import { WhatThisMeansSection } from "../../components/what-this-means-section";
-import { ChevronRight } from "lucide-react";
-
 import { createGraphAlgorithm, type GraphAlgorithmResult } from "../types";
 
 import type { FastGreedyOutputData } from "~/igraph/algorithms/Community/IgraphFastGreedy";
@@ -108,19 +108,24 @@ function FastGreedyCommunityRowComponent({
           <div className="flex items-center gap-2">
             <p className="text-sm font-semibold">Community {index + 1}</p>
             <span className="px-3 py-1.5 rounded-md text-xs bg-primary-low text-primary">
-              {community.length} nodes
+              {community.size} nodes
             </span>
           </div>
           <ChevronRight />
         </CollapsibleTrigger>
         <CollapsibleContent className="px-3 py-2 flex flex-wrap gap-1">
-          {community.map((c, i) => (
+          {community.members.map((c, i) => (
             <ClickableNodeLabel
               key={`${index}-${i}-${c}`}
               label={c}
               variant="chip"
             />
           ))}
+          {community.truncated ? (
+            <span className="w-full text-xs text-typography-secondary">
+              Showing {community.members.length} of {community.size} members
+            </span>
+          ) : null}
         </CollapsibleContent>
       </Collapsible>
     </div>

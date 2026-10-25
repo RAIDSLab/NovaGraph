@@ -3,43 +3,28 @@ import type {
   GraphModule,
   KuzuToIgraphParseResult,
 } from "../../types";
-import { createMapIdBack, mapColorMapIds } from "../../utils/mapIdBack";
+import {
+  parseMembershipResult,
+  type CommunityGroup,
+} from "../../utils/denseResult";
 
-import type { GraphNode } from "~/features/visualizer/types";
 import { runTimedIgraphAlgorithm } from "~/igraph/utils/runIgraphAlgo";
 import type { AlgorithmTimedResult } from "~/igraph/utils/runIgraphAlgo";
 
-export type LeidenOutputData<T = string> = {
+export type LeidenOutputData = {
+  algorithm?: string;
   modularity: number;
   quality: number;
-  communities: T[][]; // index = community id, value = node-name[]
+  communities: CommunityGroup[];
+  membership?: Int32Array;
+  shownCount?: number;
+  totalCount?: number;
+  truncated?: boolean;
 };
 
-export type LeidenResult<T = string> = BaseGraphAlgorithmResult & {
-  data: LeidenOutputData<T>;
+export type LeidenResult = BaseGraphAlgorithmResult & {
+  data: LeidenOutputData;
 };
-
-function _parseResult(
-  IgraphToKuzu: Map<number, string>,
-  nodesMap: Map<string, GraphNode>,
-  algorithmResult: LeidenResult<number>
-): LeidenResult {
-  const { mapIdBack, mapLabelBack } = createMapIdBack(IgraphToKuzu, nodesMap);
-
-  const { data, mode, colorMap = {} } = algorithmResult;
-
-  return {
-    mode,
-    colorMap: mapColorMapIds(colorMap, mapIdBack),
-    data: {
-      modularity: data.modularity,
-      quality: data.quality,
-      communities: data.communities.map((communityGroup) =>
-        communityGroup.map((communityItem) => mapLabelBack(communityItem))
-      ),
-    },
-  };
-}
 
 export async function igraphLeiden(
   igraphMod: GraphModule,
@@ -48,13 +33,12 @@ export async function igraphLeiden(
 ): Promise<AlgorithmTimedResult<LeidenResult>> {
   return runTimedIgraphAlgorithm(
     igraphMod,
-    (m) =>
-    m.leiden(resolution),
+    (m) => m.leiden(resolution),
     (wasmResult) =>
-      _parseResult(
-        graphData.IgraphToKuzuMap,
-        graphData.nodesMap,
-        wasmResult
-      )
+      parseMembershipResult(
+        graphData,
+        wasmResult,
+        "communities"
+      ) as LeidenResult
   );
 }

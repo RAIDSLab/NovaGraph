@@ -12,8 +12,10 @@ export interface QueryVisualizationResult {
   type: "query";
   colorMap: ColorMap;
   sizeMap?: SizeMap;
+  nodeColor?: Float32Array;
+  nodeSize?: Float32Array;
   mode: number;
-  queryData: ExecuteQueryResult; // Original query result data
+  queryData: ExecuteQueryResult;
 }
 
 /**

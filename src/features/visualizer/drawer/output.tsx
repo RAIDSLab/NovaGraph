@@ -11,7 +11,10 @@ import { observer } from "mobx-react-lite";
 import { toast } from "sonner";
 
 import type { BaseGraphAlgorithm } from "../algorithms/implementations";
-import { baselineButtonLabel, runDisplayTitle } from "../algorithms/param-label";
+import {
+  baselineButtonLabel,
+  runDisplayTitle,
+} from "../algorithms/param-label";
 import {
   ComparePanel,
   canCompare,
@@ -71,6 +74,7 @@ const OutputTabContent = observer(function OutputTabContent({
     baselineIndex,
     diffHighlight,
     activeParamLabel,
+    activeGraphRevision,
   } = databaseDrawerStateMap[database!.name];
 
   const canSlice =
@@ -93,7 +97,7 @@ const OutputTabContent = observer(function OutputTabContent({
       .map((run, index) => ({ run, index }))
       .filter(({ run }) =>
         canCompare(
-          { response: run.response, algorithm: run.algorithm },
+          { summary: run.summary, algorithm: run.algorithm },
           { response: comparableResponse, algorithm: activeAlgorithm }
         )
       );
@@ -135,10 +139,14 @@ const OutputTabContent = observer(function OutputTabContent({
 
   // Also drives the diff CSV export; the canvas overlay derives its own copy.
   const diffComputation = useCompareComputation({
-    previousResponse: showCompare ? baseline?.response : null,
+    previousSummary: showCompare ? baseline?.summary : null,
     previousAlgorithm: baseline?.algorithm,
+    previousRevisionMatches: baseline
+      ? baseline.graphRevision === graphRevision
+      : false,
     currentResponse: showCompare ? comparableResponse : null,
     currentAlgorithm: activeAlgorithm,
+    currentRevisionMatches: activeGraphRevision === graphRevision,
     nodes: database!.graph.nodes,
   });
 
@@ -175,6 +183,7 @@ const OutputTabContent = observer(function OutputTabContent({
           currentParamLabel={activeParamLabel}
           nodes={database!.graph.nodes}
           graphRevision={graphRevision}
+          currentGraphRevision={activeGraphRevision}
           diffHighlight={diffHighlight}
         />
       );
@@ -189,6 +198,7 @@ const OutputTabContent = observer(function OutputTabContent({
     activeParamLabel,
     database,
     graphRevision,
+    activeGraphRevision,
     diffHighlight,
     resultContent,
   ]);
@@ -231,7 +241,10 @@ const OutputTabContent = observer(function OutputTabContent({
     const labelToId = buildLabelToIdMap(database!.graph.nodes);
     const steps = activeAlgorithm.buildSliceSteps(
       (activeResponse as { data: unknown }).data,
-      { labelToId }
+      {
+        labelToId,
+        nodeIds: database!.graph.nodes.map((node) => node.id),
+      }
     );
     if (steps.length === 0) {
       toast.error("No slice steps available for this result");
@@ -277,10 +290,7 @@ const OutputTabContent = observer(function OutputTabContent({
                     size="sm"
                     variant="ghost"
                     className={cn("h-8 shrink-0")}
-                    title={runDisplayTitle(
-                      baseline.title,
-                      baseline.paramLabel
-                    )}
+                    title={runDisplayTitle(baseline.title, baseline.paramLabel)}
                   >
                     Baseline:{" "}
                     {baselineButtonLabel(

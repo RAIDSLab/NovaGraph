@@ -1,9 +1,12 @@
 import { useMemo } from "react";
+import { toast } from "sonner";
 import { observer } from "mobx-react-lite";
 
 import CodeEditor from "../../../components/ui/code-editor";
 import type { ExecuteQueryResult } from "../types";
 import { useStore } from "../hooks/use-store";
+import { ensureCypherDefaultLimit } from "../queries/ensure-cypher-limit";
+import { CYPHER_DEFAULT_LIMIT } from "../result-caps";
 
 import CodeOutputTabs from "./tabs";
 
@@ -37,7 +40,13 @@ export default observer(function CodeTabContent({
 
   // Handle query result (error and success state and colorMap)
   const handleRunQuery = async () => {
-    const result = await runQuery(code);
+    const prepared = ensureCypherDefaultLimit(code);
+    if (prepared.appended) {
+      toast.info(
+        `Appended LIMIT ${CYPHER_DEFAULT_LIMIT} because the last statement has no LIMIT or SKIP.`
+      );
+    }
+    const result = await runQuery(prepared.query);
     if (!result.success) {
       onErrorQuery(result);
       return;
