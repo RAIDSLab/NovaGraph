@@ -4,9 +4,11 @@ import { observer } from "mobx-react-lite";
 import { toast } from "sonner";
 
 import { useStore } from "../hooks/use-store";
-import type { ExecuteQueryResult } from "../types";
 import { convertQueryToVisualizationResult } from "../queries";
+import type { ExecuteQueryResult } from "../types";
 import { useVisualizerUi } from "../user-guide/ui-context";
+
+import { shouldKeepCanvasOnQueryError } from "./query-error";
 
 import CodeTabContent from "./code";
 import OutputTabContent from "./output";
@@ -116,13 +118,15 @@ const CodeOutputDrawer = observer(({ className }: { className?: string }) => {
   };
 
   const onErrorQuery = (result: ExecuteQueryResult) => {
-    setGraphState({
-      nodes: result.nodes,
-      edges: result.edges,
-      nodeTables: result.nodeTables,
-      edgeTables: result.edgeTables,
-      directed: (result as any).directed ?? database.graph.directed,
-    });
+    if (!shouldKeepCanvasOnQueryError(result)) {
+      setGraphState({
+        nodes: result.nodes,
+        edges: result.edges,
+        nodeTables: result.nodeTables,
+        edgeTables: result.edgeTables,
+        directed: (result as any).directed ?? database.graph.directed,
+      });
+    }
     onQuery(result);
     toast.error("Some queries failed", {
       action: {

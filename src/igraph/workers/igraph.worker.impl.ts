@@ -124,6 +124,7 @@ import {
 } from "../benchmark-timing";
 import { decidePrepareGraph } from "../utils/prepareGraphCache";
 import { collectResultTransfers } from "../utils/collectTransfers";
+import { describeWasmMemoryError } from "../utils/wasm-memory-error";
 import { parseFromCompact } from "../utils/parseKuzuToIgraphInput";
 import type {
   AlgorithmSegmentTiming,
@@ -584,7 +585,7 @@ self.onmessage = async (
     postResponse({
       id,
       type,
-      error: error instanceof Error ? error.message : String(error),
+      error: describeWasmMemoryError(error),
     });
   }
 };

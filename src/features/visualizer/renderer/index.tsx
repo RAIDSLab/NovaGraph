@@ -4,7 +4,14 @@ import {
   useCosmograph,
   type CosmographRef,
 } from "@cosmograph/react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type SetStateAction,
+} from "react";
 import { observer } from "mobx-react-lite";
 
 import type { GraphEdge, GraphNode } from "../types";
@@ -31,6 +38,7 @@ import {
   type FocusNodeDetail,
 } from "./events";
 import { RENDER_DEFAULTS, SIMULATION_DEFAULTS } from "./constant";
+import { simulationPauseAfterGraphChange } from "./simulation-pause";
 
 import { cn } from "~/lib/utils";
 import { MODE, type ColorMap, type SizeMap } from "~/igraph/types";
@@ -144,6 +152,9 @@ const GraphCanvas = observer(({ className }: { className?: string }) => {
   const forcedPauseByAlgorithmRef = useRef(false);
   const pausedBeforeAlgorithmRef = useRef<boolean | null>(null);
   const activeRunIdRef = useRef<string | null>(null);
+  const wasLargeGraphRef = useRef(false);
+  const userStartedLargeGraphRef = useRef(false);
+  const [graphMountKey, setGraphMountKey] = useState(0);
 
   // Hooks
   const { nodeSize, nodeColor, linkColor, linkWidth } = useGraphRendererHelpers(
@@ -161,13 +172,49 @@ const GraphCanvas = observer(({ className }: { className?: string }) => {
   );
   const { zoomToNode } = useZoomControls(getCosmograph);
 
-  // Auto-start the simulation on data changes for small graphs; large graphs
-  // start paused so the initial paint stays cheap. The user can still toggle
-  // Play from the footer.
+  const disableSimulation = isLargeGraph && isSimulationPaused;
+
+  // Labels still follow the latest graph. Pause does not: a new array on an
+  // already-large graph must not cancel Play.
   useEffect(() => {
-    setIsSimulationPaused(isLargeGraph);
     setShowDynamicLabels(defaultShowDynamicLabels && !isLargeGraph);
   }, [nodes, edges, isLargeGraph, defaultShowDynamicLabels]);
+
+  useEffect(() => {
+    const decision = simulationPauseAfterGraphChange({
+      isLargeGraph,
+      wasLargeGraph: wasLargeGraphRef.current,
+      userStartedLargeGraph: userStartedLargeGraphRef.current,
+    });
+    wasLargeGraphRef.current = isLargeGraph;
+    userStartedLargeGraphRef.current = decision.userStartedLargeGraph;
+    if (decision.paused != null) setIsSimulationPaused(decision.paused);
+  }, [nodes, edges, isLargeGraph]);
+
+  const setSimulationPaused = useCallback(
+    (value: SetStateAction<boolean>) => {
+      setIsSimulationPaused((prev) => {
+        const next = typeof value === "function" ? value(prev) : value;
+        if (isLargeGraph && !forcedPauseByAlgorithmRef.current) {
+          userStartedLargeGraphRef.current = !next;
+        }
+        return next;
+      });
+    },
+    [isLargeGraph]
+  );
+
+  const prevDisableSimulationRef = useRef(disableSimulation);
+  useEffect(() => {
+    if (
+      prevDisableSimulationRef.current &&
+      !disableSimulation &&
+      isLargeGraph
+    ) {
+      setGraphMountKey((key) => key + 1);
+    }
+    prevDisableSimulationRef.current = disableSimulation;
+  }, [disableSimulation, isLargeGraph]);
 
   // Start/pause simulation based on isSimulationPaused state
   useEffect(() => {
@@ -177,13 +224,14 @@ const GraphCanvas = observer(({ className }: { className?: string }) => {
     } else {
       graph?.start();
     }
-  }, [getCosmograph, isSimulationPaused]);
+  }, [getCosmograph, isSimulationPaused, graphMountKey]);
 
   // Auto-pause when the simulation has cooled down, unless the algorithm run
   // handshake has currently forced the pause state (managed elsewhere).
   const handleSimulationEnd = useCallback(() => {
     if (forcedPauseByAlgorithmRef.current) return;
     if (!autoPauseOnSimulationEnd) return;
+    userStartedLargeGraphRef.current = false;
     setIsSimulationPaused(true);
   }, [autoPauseOnSimulationEnd]);
 
@@ -360,6 +408,7 @@ const GraphCanvas = observer(({ className }: { className?: string }) => {
     >
         {/* Main Graph Visualizer */}
         <Cosmograph
+          key={graphMountKey}
           ref={cosmographRef}
           nodes={nodes}
           links={edges}
@@ -387,7 +436,7 @@ const GraphCanvas = observer(({ className }: { className?: string }) => {
           simulationDecay={simulationDecay}
           simulationRepulsion={SIMULATION_DEFAULTS.REPULSION}
           simulationGravity={gravity}
-          disableSimulation={false}
+          disableSimulation={disableSimulation}
           onSimulationEnd={handleSimulationEnd}
           showDynamicLabels={showDynamicLabels}
           showLabelsFor={clickedNode ? clickedNodeNeighborhood : undefined}
@@ -430,7 +479,7 @@ const GraphCanvas = observer(({ className }: { className?: string }) => {
         <GraphRendererFooter
           getCosmograph={getCosmograph}
           isSimulationPaused={isSimulationPaused}
-          setIsSimulationPaused={setIsSimulationPaused}
+          setIsSimulationPaused={setSimulationPaused}
           showDynamicLabels={showDynamicLabels}
           setShowDynamicLabels={setShowDynamicLabels}
         />

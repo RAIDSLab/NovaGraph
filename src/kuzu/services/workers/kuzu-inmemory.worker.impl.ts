@@ -6,12 +6,14 @@
 // @ts-ignore
 import kuzu from "kuzu-wasm/sync";
 
+import { capQueryRows, withTruncationNote } from "../../helpers/cap-query-rows";
 import {
   snapshotForRefresh,
   snapshotGraphState,
 } from "../../helpers/KuzuQueryExecutor";
 import { queryResultColorMapExtraction } from "../../helpers/KuzuQueryResultExtractor";
-import { capQueryRows, withTruncationNote } from "../../helpers/cap-query-rows";
+
+import { createIdbfsSaveScheduler } from "./idbfs-save-scheduler";
 
 const PERSIST_DIR = "kuzu_inmemory";
 const DEFAULT_DB_FILE = "database.kuzu";
@@ -97,6 +99,8 @@ async function saveIDBFS(): Promise<void> {
     });
   });
 }
+
+const idbfsSaves = createIdbfsSaveScheduler({ write: saveIDBFS });
 
 /**
  * Load virtual FS from IndexedDB
@@ -235,7 +239,7 @@ self.onmessage = async (e: MessageEvent<WorkerMessage>) => {
           initialized = true;
 
           if (persistentEnabled && autoSaveEnabled) {
-            await saveIDBFS();
+            idbfsSaves.schedule();
           }
           console.log("[Worker] Kuzu async initialized");
         }
@@ -317,7 +321,7 @@ self.onmessage = async (e: MessageEvent<WorkerMessage>) => {
           : "Some queries failed. Check results for details.";
 
         if (persistentEnabled && autoSaveEnabled) {
-          await saveIDBFS();
+          idbfsSaves.schedule();
         }
 
         self.postMessage({
@@ -379,7 +383,7 @@ self.onmessage = async (e: MessageEvent<WorkerMessage>) => {
         kuzu.getFS().writeFile(targetPath, data.content ?? "");
 
         if (persistentEnabled && autoSaveEnabled) {
-          await saveIDBFS();
+          idbfsSaves.schedule();
         }
         self.postMessage({
           id,
@@ -400,7 +404,7 @@ self.onmessage = async (e: MessageEvent<WorkerMessage>) => {
         }
 
         if (persistentEnabled && autoSaveEnabled) {
-          await saveIDBFS();
+          idbfsSaves.schedule();
         }
         self.postMessage({
           id,
@@ -411,7 +415,7 @@ self.onmessage = async (e: MessageEvent<WorkerMessage>) => {
 
       case "saveDatabase":
         if (persistentEnabled) {
-          await saveIDBFS();
+          await idbfsSaves.flush();
         }
         self.postMessage({
           id,
@@ -451,7 +455,7 @@ self.onmessage = async (e: MessageEvent<WorkerMessage>) => {
           tempDb.close();
 
           if (autoSaveEnabled) {
-            await saveIDBFS();
+            await idbfsSaves.flush();
           }
         } else {
           // For in-memory mode, create a new database instance
@@ -507,7 +511,7 @@ self.onmessage = async (e: MessageEvent<WorkerMessage>) => {
           connection = new kuzu.Connection(db);
 
           if (autoSaveEnabled) {
-            await saveIDBFS();
+            await idbfsSaves.flush();
           }
         } else {
           // For in-memory mode, switch to existing database
@@ -540,6 +544,7 @@ self.onmessage = async (e: MessageEvent<WorkerMessage>) => {
         break;
 
       case "disconnectFromDatabase":
+        if (persistentEnabled) await idbfsSaves.flush();
         if (persistentEnabled) {
           if (db) {
             db.close();
@@ -626,7 +631,7 @@ self.onmessage = async (e: MessageEvent<WorkerMessage>) => {
           removeDir(deletePath);
 
           if (autoSaveEnabled) {
-            await saveIDBFS();
+            await idbfsSaves.flush();
           }
         } else {
           // For in-memory mode, remove from map
@@ -701,7 +706,7 @@ self.onmessage = async (e: MessageEvent<WorkerMessage>) => {
           kuzu.getFS().rename(normalizePath(oldPath), normalizePath(newPath));
 
           if (autoSaveEnabled) {
-            await saveIDBFS();
+            await idbfsSaves.flush();
           }
         } else {
           // For in-memory mode, rename in map
@@ -741,7 +746,7 @@ self.onmessage = async (e: MessageEvent<WorkerMessage>) => {
       case "cleanup":
         console.log("[Worker] Cleaning up...");
         if (persistentEnabled && initialized) {
-          await saveIDBFS();
+          await idbfsSaves.flush();
         }
 
         // Close current connection

@@ -1,6 +1,8 @@
 /* eslint-disable no-console */
 import type { GraphNode } from "~/features/visualizer/types";
 
+import { createWarnBatch } from "./warn-once";
+
 /**
  * Creates a function that maps Igraph IDs back to Kuzu IDs/Labels.
  *
@@ -17,12 +19,20 @@ export function createMapIdBack(
   mapIdBack: (id: string | number) => string;
   mapLabelBack: (id: string | number) => string;
 } {
+  const missingIds = createWarnBatch();
+  const missingNodes = createWarnBatch();
   const mapIdBack = (id: string | number): string => {
     const num = typeof id === "string" ? parseInt(id, 10) : id;
     const mapped = IgraphToKuzu.get(num);
     if (mapped == null) {
       if (enableWarning) {
-        console.warn(`[IgraphTranslator] Missing reverse mapping for id ${id}`);
+        missingIds.note(
+          `[IgraphTranslator] Missing reverse mapping for id ${id}`
+        );
+        missingIds.scheduleFinish(
+          (total) =>
+            `[IgraphTranslator] Missing reverse mapping for ${total} ids`
+        );
       }
       return String(id);
     }
@@ -33,7 +43,12 @@ export function createMapIdBack(
     const mappedNode = nodesMap.get(mapped);
     if (mappedNode == null) {
       if (enableWarning) {
-        console.warn(`[IgraphTranslator] Missing node for kuzu id ${mapped}`);
+        missingNodes.note(
+          `[IgraphTranslator] Missing node for kuzu id ${mapped}`
+        );
+        missingNodes.scheduleFinish(
+          (total) => `[IgraphTranslator] Missing node for ${total} kuzu ids`
+        );
       }
       return String(mapped);
     }

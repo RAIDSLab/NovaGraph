@@ -2,6 +2,7 @@ import type { KuzuToIgraphParseResult } from "../types";
 import type { IgraphWorkerCompactTopology } from "../workers/types";
 
 import { computeTopologyFingerprintFromInput } from "./graphFingerprint";
+import { createWarnBatch } from "./warn-once";
 
 import type { GraphEdge, GraphNode } from "~/features/visualizer/types";
 
@@ -30,6 +31,7 @@ export function parseKuzuToIgraphInput(
 
   let weight: Float64Array | undefined; // allocate lazily when we see the first numeric weight
   let nextId = KuzuToIgraph.size;
+  const nonNumericWeights = createWarnBatch();
 
   const getOrAssign = (label: string): number => {
     const existing = KuzuToIgraph.get(label);
@@ -79,14 +81,18 @@ export function parseKuzuToIgraphInput(
           if (!weight) weight = new Float64Array(E); // default zeros
           weight[i] = numVal;
         } else {
-          // eslint-disable-next-line no-console
-          console.warn(
+          nonNumericWeights.note(
             `[KuzuToIgraphParsing] Non-numeric weight at edge ${i} (${e.source} -> ${e.target}); treated as 0.`
           );
         }
       }
     }
   }
+
+  nonNumericWeights.finish(
+    (total) =>
+      `[KuzuToIgraphParsing] ${total} non-numeric weights were treated as 0.`
+  );
 
   // Make sure all declared nodes get an ID
   // including isolated ones

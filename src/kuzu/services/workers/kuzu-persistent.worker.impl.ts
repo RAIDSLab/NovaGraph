@@ -7,14 +7,16 @@
 // @ts-ignore
 import kuzu from "kuzu-wasm/sync";
 
+import { capQueryRows, withTruncationNote } from "../../helpers/cap-query-rows";
 import {
   snapshotForRefresh,
   snapshotGraphState,
   validateSchemaPreflight,
 } from "../../helpers/KuzuQueryExecutor";
 import { queryResultColorMapExtraction } from "../../helpers/KuzuQueryResultExtractor";
-import { capQueryRows, withTruncationNote } from "../../helpers/cap-query-rows";
 import type { DatabaseMetadata } from "../KuzuDatabaseRecovery";
+
+import { createIdbfsSaveScheduler } from "./idbfs-save-scheduler";
 
 import type {
   ErrorQueryResult,
@@ -164,6 +166,8 @@ async function saveIDBFS(): Promise<void> {
     });
   });
 }
+
+const idbfsSaves = createIdbfsSaveScheduler({ write: saveIDBFS });
 
 /**
  * Load filesystem from IndexedDB
@@ -339,7 +343,7 @@ self.onmessage = async (e: MessageEvent<WorkerMessage>) => {
         };
         saveMetadata(data.dbName, metadata);
 
-        await saveIDBFS();
+        await idbfsSaves.flush();
 
         self.postMessage({
           id,
@@ -375,7 +379,7 @@ self.onmessage = async (e: MessageEvent<WorkerMessage>) => {
           lastUsedAt: new Date().toISOString(), // 👈 mark as most recently used
         };
         saveMetadata(data.dbName, newMetadata);
-        await saveIDBFS();
+        await idbfsSaves.flush();
 
         self.postMessage({
           id,
@@ -389,6 +393,7 @@ self.onmessage = async (e: MessageEvent<WorkerMessage>) => {
         break;
 
       case "disconnectFromDatabase":
+        await idbfsSaves.flush();
         if (db) {
           db.close();
           db = null;
@@ -435,7 +440,7 @@ self.onmessage = async (e: MessageEvent<WorkerMessage>) => {
         }
 
         removeDirectoryRecursive(deletePath);
-        await saveIDBFS();
+        await idbfsSaves.flush();
 
         self.postMessage({
           id,
@@ -457,7 +462,7 @@ self.onmessage = async (e: MessageEvent<WorkerMessage>) => {
         }
 
         kuzu.getFS().rename(oldPath, newPath);
-        await saveIDBFS();
+        await idbfsSaves.flush();
 
         self.postMessage({
           id,
@@ -470,7 +475,7 @@ self.onmessage = async (e: MessageEvent<WorkerMessage>) => {
         break;
 
       case "saveDatabase":
-        await saveIDBFS();
+        await idbfsSaves.flush();
 
         self.postMessage({
           id,
@@ -558,7 +563,7 @@ self.onmessage = async (e: MessageEvent<WorkerMessage>) => {
 
         // Auto-save after query execution
         if (data.autoSave !== false) {
-          await saveIDBFS();
+          idbfsSaves.schedule();
         }
 
         self.postMessage({
@@ -696,7 +701,7 @@ self.onmessage = async (e: MessageEvent<WorkerMessage>) => {
         };
 
         saveMetadata(setMetaDbName, updatedMetadata);
-        await saveIDBFS();
+        await idbfsSaves.flush();
 
         self.postMessage({
           id,
@@ -713,7 +718,7 @@ self.onmessage = async (e: MessageEvent<WorkerMessage>) => {
 
         // Save before cleanup
         if (initialized) {
-          await saveIDBFS();
+          await idbfsSaves.flush();
         }
 
         if (connection) {

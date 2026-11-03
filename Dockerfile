@@ -70,6 +70,7 @@ RUN em++ wasm/*.cpp wasm/algorithms/*.cpp wasm/generators/*.cpp -o graph.js \
     -s EXPORTED_FUNCTIONS=['_malloc','_free'] \
     -s EXPORTED_RUNTIME_METHODS=['FS','HEAP32','HEAPF64'] \
     -s ALLOW_MEMORY_GROWTH=1 \
+    -s MAXIMUM_MEMORY=2147483648 \
     -lembind --no-entry -O3 \
     /src/wasm/igraph/build/src/libigraph.a \
     /src/wasm/pugixml/build/libpugixml.a \

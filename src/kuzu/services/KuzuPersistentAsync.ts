@@ -8,6 +8,7 @@ import type {
 } from "../helpers/KuzuQueryResultExtractor.types";
 import { readGraphRefresh, type GraphRefresh } from "../helpers/graph-refresh";
 
+import { bindPageFlush } from "./bind-page-flush";
 import KuzuAsyncBaseService from "./KuzuAsyncBaseService";
 import type KuzuBaseService from "./KuzuBaseService";
 import {
@@ -37,6 +38,9 @@ export default class KuzuPersistentAsync extends KuzuAsyncBaseService {
 
   constructor() {
     super();
+    bindPageFlush(() => {
+      void this.saveIDBFS().catch(() => {});
+    });
 
     // Set up page unload handler to mark current database as problematic if page crashes
     if (typeof window !== "undefined") {
