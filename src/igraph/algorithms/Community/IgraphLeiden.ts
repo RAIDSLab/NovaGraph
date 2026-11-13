@@ -10,7 +10,8 @@ import { runTimedIgraphAlgorithm } from "~/igraph/utils/runIgraphAlgo";
 import type { AlgorithmTimedResult } from "~/igraph/utils/runIgraphAlgo";
 
 export type LeidenOutputData<T = string> = {
-  modularity: number;
+  algorithm: string;
+  modularity: number; // standard modularity (resolution = 1)
   quality: number;
   communities: T[][]; // index = community id, value = node-name[]
 };
@@ -32,6 +33,7 @@ function _parseResult(
     mode,
     colorMap: mapColorMapIds(colorMap, mapIdBack),
     data: {
+      algorithm: data.algorithm,
       modularity: data.modularity,
       quality: data.quality,
       communities: data.communities.map((communityGroup) =>

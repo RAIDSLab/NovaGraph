@@ -65,3 +65,22 @@ export function mapColorMapIds(
     )
   ) as Record<string, number>;
 }
+
+/**
+ * For algorithms that always run on the undirected view of the graph
+ * (MST, k-core, triangles), igraph may report an edge as "a-b" while the
+ * displayed directed graph stores it as b -> a. The renderer only matches
+ * forward keys on directed graphs, so add the reverse key as well.
+ */
+export function symmetrizeEdgeKeys(
+  colorMap: Record<string, number>
+): Record<string, number> {
+  const out: Record<string, number> = { ...colorMap };
+  for (const [key, value] of Object.entries(colorMap)) {
+    const sep = key.indexOf("-");
+    if (sep < 0) continue;
+    const reverse = `${key.slice(sep + 1)}-${key.slice(0, sep)}`;
+    if (!(reverse in out)) out[reverse] = value;
+  }
+  return out;
+}

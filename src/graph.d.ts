@@ -74,14 +74,14 @@ declare namespace RuntimeExports {
         function rename(oldPath: any, newPath: any): any;
         function llseek(stream: any, offset: any, whence: any): any;
     }
-    let HEAPF32: any;
+    let HEAP32: any;
     let HEAPF64: any;
+    let HEAPF32: any;
     let HEAP_DATA_VIEW: any;
     let HEAP8: any;
     let HEAPU8: any;
     let HEAP16: any;
     let HEAPU16: any;
-    let HEAP32: any;
     let HEAPU32: any;
     let HEAP64: any;
     let HEAPU64: any;
@@ -103,6 +103,7 @@ interface WasmModule {
   __Z11create_nodeP8igraph_siPKcS2_N10emscripten3valE(_0: number, _1: number, _2: number, _3: number, _4: number): void;
   __Z11graph_nodesP8igraph_s(_0: number, _1: number): void;
   __Z11graph_edgesP8igraph_s(_0: number, _1: number): void;
+  _malloc(_0: number): number;
   __Z12cleanupGraphv(): void;
   __Z4testv(): void;
   __Z14what_to_stderrl(_0: number, _1: number): void;
@@ -202,6 +203,7 @@ interface WasmModule {
   __ZN10emscripten3val3setIPKcNSt3__212basic_stringIcNS4_11char_traitsIcEENS4_9allocatorIcEEEEEEvRKT_RKT0_(_0: number, _1: number, _2: number): void;
   __Z22edge_attributes_objectPK8igraph_si(_0: number, _1: number, _2: number): void;
   __ZNSt9exceptionD2Ev(_0: number): number;
+  _free(_0: number): void;
   __Znam(_0: number): number;
   __ZdaPv(_0: number): void;
   __ZNSt16invalid_argumentD1Ev(_0: number): number;

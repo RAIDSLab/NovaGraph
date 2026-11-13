@@ -35,7 +35,8 @@ function _parseResult(
   const path = data.path.map(({ from, to, weight }) => ({
     from: mapLabelBack(from),
     to: mapLabelBack(to),
-    weight: weight != null ? Number(weight) : 0,
+    // Keep undefined for unweighted graphs so the UI counts each hop as 1.
+    weight: weight != null ? Number(weight) : undefined,
   }));
 
   return {

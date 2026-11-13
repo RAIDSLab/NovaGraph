@@ -11,7 +11,8 @@ import type { AlgorithmTimedResult } from "~/igraph/utils/runIgraphAlgo";
 
 export type LocalClusteringCoefficientOutputData<T = string> = {
   algorithm: string;
-  global_coefficient: number; // 4 dp, avg-ignore-zeros
+  global_coefficient: number; // 4 dp, transitivity = 3 * triangles / connected triples
+  average_coefficient: number; // 4 dp, mean of local coefficients (degree < 2 -> 0)
   coefficients: {
     node: T; // vertex id
     value: number; // 4 dp (can be NaN when undefined)
@@ -38,6 +39,7 @@ function _parseResult(
     data: {
       algorithm: data.algorithm,
       global_coefficient: data.global_coefficient,
+      average_coefficient: data.average_coefficient,
       coefficients: data.coefficients.map((coefficient) => ({
         node: mapLabelBack(coefficient.node),
         value: coefficient.value,

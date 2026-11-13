@@ -514,9 +514,8 @@ export class IgraphController {
   }
 
   async pageRank(damping: number): Promise<PageRankResult> {
-    return this._runAlgorithm<PageRankResult>("pageRank", [damping], {
-      requiresDirected: true,
-    });
+    // PageRank is well-defined on undirected graphs (each edge = two arcs).
+    return this._runAlgorithm<PageRankResult>("pageRank", [damping]);
   }
 
   // ==========================================

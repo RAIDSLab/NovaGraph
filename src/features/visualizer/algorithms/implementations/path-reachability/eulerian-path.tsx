@@ -94,12 +94,14 @@ function EulerianPath(props: GraphAlgorithmResult<EulerianPathOutputData>) {
             <span className="font-medium">running total</span>.
           </li>
           <li>
-            Existence implies Eulerian path conditions (e.g., in undirected
-            graphs,{" "}
+            Existence implies Eulerian path conditions: all edges lie in one
+            connected component, and in undirected graphs{" "}
             <span className="font-medium">
-              exactly two vertices have odd degree
-            </span>
-            , all edges lie in one component).
+              zero or two vertices have odd degree
+            </span>{" "}
+            (zero means the path is also a circuit). In directed graphs, every
+            vertex has in-degree = out-degree, except at most one start vertex
+            (out − in = 1) and one end vertex (in − out = 1).
           </li>
           <li>
             Practical use: you can plan a{" "}

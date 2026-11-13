@@ -90,9 +90,9 @@ function DegreeCentrality(
           </li>
           <li>
             Higher values indicate nodes with many neighbors (potential hubs).
-            In directed graphs, degree may be split into{" "}
-            <span className="font-medium">in-/out-degree</span> depending on
-            settings.
+            In directed graphs this is the{" "}
+            <span className="font-medium">total degree</span> (in-degree +
+            out-degree); self-loops are not counted.
           </li>
           {top && (
             <li>
