@@ -54,7 +54,11 @@ val dijkstra_source_to_target(igraph_integer_t src, igraph_integer_t tar)
     result.set("colorMap", colorMap);
     result.set("mode", MODE_COLOR_SHADE_DEFAULT);
     data.set("path", path);
-    if (hasWeights)
+    // Empty vertex list = target unreachable. source == target gives [src]
+    // (reachable, zero steps), which the UI must not treat as unreachable.
+    bool reachable = vertices.size() > 0;
+    data.set("reachable", reachable);
+    if (hasWeights && reachable)
         data.set("totalWeight", total_weight);
     result.set("data", data);
     return result;
@@ -250,7 +254,11 @@ val bf_source_to_target(igraph_integer_t src, igraph_integer_t tar)
     result.set("colorMap", colorMap);
     result.set("mode", MODE_COLOR_SHADE_DEFAULT);
     data.set("path", path);
-    if (hasWeights)
+    // Empty vertex list = target unreachable. source == target gives [src]
+    // (reachable, zero steps), which the UI must not treat as unreachable.
+    bool reachable = vertices.size() > 0;
+    data.set("reachable", reachable);
+    if (hasWeights && reachable)
         data.set("totalWeight", total_weight);
     result.set("data", data);
     return result;

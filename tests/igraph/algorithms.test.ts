@@ -252,3 +252,33 @@ describe("Jaccard similarity", () => {
     expect(r.data.similarityMatrix[0][1]).toBeCloseTo(1 / 13, 10);
   });
 });
+
+describe("A→B reachability", () => {
+  it.each([
+    ["Dijkstra", igraphDijkstraAToB],
+    ["Bellman-Ford", igraphBellmanFordAToB],
+  ] as const)("%s: source === target is reachable with zero steps", async (_, run) => {
+    const g = load(3, [[0, 1, 2.5], [1, 2, 1]], false);
+    const r = (await run(mod, g, "0_1", "0_1")).result;
+    expect(r.data.reachable).toBe(true);
+    expect(r.data.path).toEqual([]);
+    expect(r.data.totalWeight).toBe(0);
+  });
+
+  it.each([
+    ["Dijkstra", igraphDijkstraAToB],
+    ["Bellman-Ford", igraphBellmanFordAToB],
+  ] as const)("%s: unreachable target has no total weight", async (_, run) => {
+    const g = load(3, [[0, 1, 2.5]], false); // node 2 isolated
+    const r = (await run(mod, g, "0_0", "0_2")).result;
+    expect(r.data.reachable).toBe(false);
+    expect(r.data.path).toEqual([]);
+    expect(r.data.totalWeight).toBeUndefined();
+  });
+
+  it("Yen: source === target yields one zero-length path", async () => {
+    const g = load(3, [[0, 1], [1, 2]], false);
+    const r = (await igraphYen(mod, g, "0_1", "0_1", 3)).result;
+    expect(r.data.paths.map((p) => p.path)).toEqual([[label(1)]]);
+  });
+});

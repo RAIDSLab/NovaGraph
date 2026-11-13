@@ -40,6 +40,9 @@ function BellmanFordAToB(
   props: GraphAlgorithmResult<BellmanFordAToBOutputData>
 ) {
   const { source, target, path, totalWeight } = props.data;
+  // Older WASM builds lack `reachable`; source === target is a zero-step path.
+  const reachable = props.data.reachable ?? (path.length > 0 || source === target);
+  const sameNode = reachable && path.length === 0;
 
   const rowHeight = useDynamicRowHeight({
     defaultRowHeight: 48,
@@ -71,7 +74,9 @@ function BellmanFordAToB(
         <div className="flex items-start justify-between gap-4">
           <span className="text-typography-secondary">Total Weight:</span>
           <span className="min-w-0 text-right font-medium text-typography-primary break-words">
-            {totalWeight ?? cumulative[path.length - 1]}
+            {reachable
+              ? (totalWeight ?? cumulative[path.length - 1] ?? 0)
+              : "∞ (not reachable)"}
           </span>
         </div>
       </div>
@@ -87,6 +92,11 @@ function BellmanFordAToB(
             rowHeight={rowHeight}
             rowProps={{ cumulative, path }}
           />
+        ) : sameNode ? (
+          <p className="text-sm text-typography-secondary">
+            Source and target are the same node, so no edges are needed
+            (distance 0).
+          </p>
         ) : (
           <p className="text-critical font-medium">Not reachable</p>
         )}

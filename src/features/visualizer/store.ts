@@ -37,6 +37,7 @@ import type { LayerSliceState } from "./layer-slice";
 import { shouldBumpGraphRevision } from "./graph-revision";
 
 import { controller } from "~/MainController";
+import { buildDemoGraphQueries, DEMO_DATABASE_NAME } from "./demo-graph";
 
 export type PreviousAlgorithmRun = {
   algorithm: BaseGraphAlgorithm;
@@ -207,6 +208,8 @@ export default class VisualizerStore {
       }) as EventListener);
     }
 
+    await this.seedDemoGraphIfEmpty();
+
     const [rawGraph, rawDatabases, rawCurrentDatabaseName] = await Promise.all([
       this.controller.db.snapshotGraphState(),
       this.controller.db.listDatabases().catch(() => [] as string[]), // defaults to empty databases if error (now filters problematic databases)
@@ -250,6 +253,37 @@ export default class VisualizerStore {
 
     if (currentDatabaseName) {
       this.controller.notifyIgraphGraphChanged(graphSnapshotState);
+    }
+  };
+
+  /**
+   * Populate the `default` database with a small demo graph when it has no
+   * schema yet (first launch, or after `default` was recreated). Failures are
+   * logged and ignored so they never block app start-up.
+   */
+  private seedDemoGraphIfEmpty = async () => {
+    try {
+      const currentName = await this.controller.db
+        .getCurrentDatabaseName()
+        .catch(() => null);
+      if (currentName !== DEMO_DATABASE_NAME) return;
+      if (!this.controller.db.isDatabasePersistent(currentName)) return;
+
+      const snapshot = await this.controller.db.snapshotGraphState();
+      const isEmpty =
+        (snapshot?.nodeTables?.length ?? 0) === 0 &&
+        (snapshot?.edgeTables?.length ?? 0) === 0;
+      if (!isEmpty) return;
+
+      for (const query of buildDemoGraphQueries()) {
+        const result = await this.controller.db.executeQuery(query);
+        if ((result as { success?: boolean } | undefined)?.success === false) {
+          console.warn("[VisualizerStore] Demo graph seed query failed:", query, result);
+          return;
+        }
+      }
+    } catch (err) {
+      console.warn("[VisualizerStore] Failed to seed demo graph:", err);
     }
   };
 

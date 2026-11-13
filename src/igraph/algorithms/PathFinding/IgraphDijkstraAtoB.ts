@@ -15,6 +15,7 @@ export type DijkstraAToBOutputData<T = string> = {
   source: T;
   target: T;
   weighted: boolean;
+  reachable?: boolean; // false when target cannot be reached; true for source === target
   path: { from: T; to: T; weight?: number }[];
   totalWeight?: number;
 };
@@ -47,6 +48,7 @@ function _parseResult(
       source: mapLabelBack(data.source),
       target: mapLabelBack(data.target),
       weighted: data.weighted,
+      reachable: data.reachable,
       path,
       totalWeight: data.totalWeight,
     },

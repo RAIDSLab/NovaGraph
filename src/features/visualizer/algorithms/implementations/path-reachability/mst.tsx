@@ -75,7 +75,8 @@ function MinimalSpanningTree(
         <div className="flex items-start justify-between gap-4">
           <span className="text-typography-secondary">Total Weight:</span>
           <span className="min-w-0 text-right font-medium text-typography-primary break-words">
-            {totalWeight ?? edges.length - 1}
+            {/* Unweighted: each selected edge costs 1, so total = edge count. */}
+            {totalWeight ?? edges.length}
           </span>
         </div>
       </div>
