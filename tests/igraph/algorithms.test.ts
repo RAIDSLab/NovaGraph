@@ -143,6 +143,29 @@ describe("traversal", () => {
 });
 
 describe("centrality", () => {
+  it("does not abort the module on an empty graph", () => {
+    // igraph_vector_max() on an empty vector is a fatal abort, not an exception.
+    load(0, [], true);
+    const m = mod as unknown as Record<string, (...args: unknown[]) => unknown>;
+    for (const call of [
+      () => m.pagerank(0.85),
+      () => m.degree_centrality(),
+      () => m.betweenness_centrality(),
+      () => m.closeness_centrality(),
+      () => m.harmonic_centrality(),
+      () => m.strength_centrality(),
+      () => m.eigenvector_centrality(),
+    ]) {
+      expect(call).not.toThrow();
+    }
+    load(0, [], false);
+    expect(() => m.k_core(1)).not.toThrow();
+    // The module is still usable afterwards.
+    const g = load(3, [[0, 1], [2, 1]], true);
+    expect(g.IgraphInput.nodes).toBe(3);
+    expect(() => m.degree_centrality()).not.toThrow();
+  });
+
   it("eigenvector centrality runs (no ARPACK trap) and matches a star graph", async () => {
     const g = load(4, [[0, 1], [0, 2], [0, 3]], false);
     const r = (await igraphEigenvectorCentrality(mod, g)).result;
