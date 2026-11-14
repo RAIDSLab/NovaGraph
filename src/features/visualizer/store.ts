@@ -626,7 +626,7 @@ export default class VisualizerStore {
   ) => {
     if (this.database == null) return;
     const drawer = this.databaseDrawerStateMap[this.database.name];
-    const nodeIds = this.database.graph.nodes.map((node) => node.id);
+    const nodeIds = this.nodeIdsOf(this.database.graph.nodes);
 
     if (
       drawer.activeAlgorithm &&
@@ -658,6 +658,18 @@ export default class VisualizerStore {
     drawer.layerSlice = null;
     drawer.diffHighlight = false;
   };
+
+  /** Node ids per graph array; runs on an unchanged graph reuse one list. */
+  private nodeIdsCache = new WeakMap<GraphNode[], string[]>();
+
+  private nodeIdsOf(nodes: GraphNode[]): string[] {
+    let ids = this.nodeIdsCache.get(nodes);
+    if (!ids) {
+      ids = nodes.map((node) => node.id);
+      this.nodeIdsCache.set(nodes, ids);
+    }
+    return ids;
+  }
 
   private bumpGraphRevision = () => {
     if (this.database == null) return;

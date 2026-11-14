@@ -230,8 +230,12 @@ export const hasVisualizationOverlay = (
 
 type GraphTopologyBase = {
   nodeIdToIndex: Map<string, number>;
-  /** Pre-built for sparse edge overlay on large graphs. */
-  edgeByForwardKey: Map<string, GraphEdge> | null;
+  /**
+   * Edge lookup for the sparse overlay path. Built on first use and cached for
+   * this topology: most graph loads never colour edges, and on 1M edges the
+   * index is a million string keys.
+   */
+  edgeByForwardKey: () => Map<string, GraphEdge>;
   edgeCount: number;
 };
 
@@ -246,10 +250,8 @@ const buildTopologyBase = (
     nodeIdToIndex.set(nodes[i].id, i);
   }
 
-  const edgeByForwardKey =
-    edgeCount >= SPARSE_EDGE_INDEX_MIN_EDGES
-      ? buildEdgeByForwardKey(edges)
-      : null;
+  let edgeIndex: Map<string, GraphEdge> | null = null;
+  const edgeByForwardKey = () => (edgeIndex ??= buildEdgeByForwardKey(edges));
 
   return { nodeIdToIndex, edgeByForwardKey, edgeCount };
 };
@@ -361,8 +363,7 @@ const buildVisualizationOverlay = (
         Math.max(64, Math.floor(base.edgeCount * SPARSE_EDGE_DENSE_RATIO));
 
     if (useSparseEdges) {
-      const edgeByForwardKey =
-        base.edgeByForwardKey ?? buildEdgeByForwardKey(edges);
+      const edgeByForwardKey = base.edgeByForwardKey();
       ({ linkColorByEdge, linkWidthByEdge } = applySparseEdgeStyles(
         colors,
         directed,

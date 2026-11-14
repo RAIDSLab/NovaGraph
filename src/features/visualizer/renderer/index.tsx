@@ -378,13 +378,23 @@ const GraphCanvas = observer(({ className }: { className?: string }) => {
   const selectNodeRef = useRef(selectNode);
   selectNodeRef.current = selectNode;
 
+  // Label index for clickable output labels: built on the first click, then
+  // reused until the node array changes.
+  const labelToIdRef = useRef<{
+    nodes: GraphNode[];
+    map: ReturnType<typeof buildLabelToIdMap>;
+  } | null>(null);
+
   // Jump to a node from algorithm output (clickable labels).
   useEffect(() => {
     const handleFocusNode = (event: Event) => {
       const detail = (event as CustomEvent<FocusNodeDetail>).detail;
       if (!detail?.label) return;
 
-      const labelToId = buildLabelToIdMap(nodes);
+      if (labelToIdRef.current?.nodes !== nodes) {
+        labelToIdRef.current = { nodes, map: buildLabelToIdMap(nodes) };
+      }
+      const labelToId = labelToIdRef.current.map;
       const id = resolveLabel(detail.label, labelToId);
       if (!id) return;
 
