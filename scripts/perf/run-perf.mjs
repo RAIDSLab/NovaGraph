@@ -334,6 +334,7 @@ async function runTier(browser, url, tierKey, persistent, steps) {
     });
   } catch (error) {
     error.consoleLog = consoleLog;
+    error.partial = out;
     await context.close();
     throw error;
   }
@@ -375,7 +376,7 @@ async function main() {
         } catch (error) {
           console.log(`  tier ${tier} failed: ${error.message.split("\n")[0]}`);
           if (process.env.PERF_DEBUG) console.log(error.consoleLog?.slice(-40).join("\n"));
-          results.push({ run, tier, error: String(error.message) });
+          results.push({ ...(error.partial ?? { tier }), run, error: String(error.message) });
         }
       }
     }
