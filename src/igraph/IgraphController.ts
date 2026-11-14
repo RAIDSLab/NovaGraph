@@ -55,6 +55,8 @@ import {
 } from "./utils/parseKuzuToIgraphInput";
 import { createSyncCoalescer, type SyncCoalescer } from "./utils/syncCoalescer";
 
+import { perfRecord, perfTime } from "~/lib/perf-probe";
+
 import { isMemoryError } from "~/kuzu/services/KuzuDatabaseRecovery";
 import type {
   EdgeSchema,
@@ -158,13 +160,19 @@ export class IgraphController {
         await this._getKuzuData()
       ) as IgraphWorkerGraphSnapshot);
 
-    const compact = toCompactTopology(snapshot.nodes, snapshot.edges, directed);
+    const compact = perfTime(
+      "igraph.compact",
+      () => toCompactTopology(snapshot.nodes, snapshot.edges, directed),
+      { nodes: snapshot.nodes.length, edges: snapshot.edges.length }
+    );
 
+    const workerStart = performance.now();
     const result = (await this._sendMessage(
       "syncGraph",
       { directed, compact },
       compactTransferList(compact)
     )) as IgraphWorkerSyncGraphResult;
+    perfRecord("igraph.workerSync", performance.now() - workerStart);
 
     if (epoch !== this._graphEpoch) {
       throw new Error("Graph sync was superseded by a newer graph change");
@@ -369,6 +377,7 @@ export class IgraphController {
     const t4Start = performance.now();
     const raw = await this._sendMessage("runAlgorithm", runPayload);
     const t4Ms = performance.now() - t4Start;
+    perfRecord("igraph.run", t4Ms, { algorithm: runPayload.algorithm });
     const { result, benchmarkTiming } = this._unwrapRunAlgorithmResponse(raw);
     this._lastBenchmarkTiming = mergeWorkerAndT4Timing(benchmarkTiming, t4Ms);
     return result;

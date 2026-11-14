@@ -13,11 +13,13 @@ import BenchmarkTimingOverlay from "./benchmark-timing-overlay";
 import { ProductTour, VisualizerUiProvider } from "./user-guide";
 
 import { isBenchmarkTimingEnabled } from "~/igraph/benchmark-timing";
+import { perfExpose } from "~/lib/perf-probe";
 
 const Visualizer = observer(() => {
   const [store] = useState(() => new VisualizerStore());
 
   useEffect(() => {
+    perfExpose("store", store);
     store.initialize();
     return () => store.cleanup();
   }, []);

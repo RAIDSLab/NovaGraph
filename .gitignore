@@ -16,3 +16,6 @@
 /src/features/visualizer/import/implementations/sample/
 
 docs/
+
+# perf harness generated graphs
+/scripts/perf/.data/

@@ -40,6 +40,7 @@ import type { LayerSliceState } from "./layer-slice";
 import { shouldBumpGraphRevision } from "./graph-revision";
 
 import { controller } from "~/MainController";
+import { perfTime, perfTimeAsync } from "~/lib/perf-probe";
 import { buildDemoGraphQueries, DEMO_DATABASE_NAME } from "./demo-graph";
 
 export type PreviousAlgorithmRun = {
@@ -321,13 +322,15 @@ export default class VisualizerStore {
       directed: snapshot.directed ?? this.database?.graph.directed ?? true,
     });
 
-    runInAction(() => {
-      this.database = {
-        ...this.database,
-        graph,
-      };
-      this.bumpGraphRevision();
-    });
+    perfTime("store.commit", () =>
+      runInAction(() => {
+        this.database = {
+          ...this.database,
+          graph,
+        };
+        this.bumpGraphRevision();
+      })
+    );
 
     this.publishIgraphGraph({
       nodes: snapshot.nodes,
@@ -350,15 +353,17 @@ export default class VisualizerStore {
       edgeTables: snapshot?.edgeTables ?? [],
       directed: snapshot?.directed ?? true,
     });
-    runInAction(() => {
-      this.database = {
-        name,
-        persistent,
-        graph,
-      };
-      this.addDatabase(name);
-      this.bumpGraphRevision();
-    });
+    perfTime("store.commit", () =>
+      runInAction(() => {
+        this.database = {
+          name,
+          persistent,
+          graph,
+        };
+        this.addDatabase(name);
+        this.bumpGraphRevision();
+      })
+    );
 
     this.publishIgraphGraph({
       nodes: snapshot?.nodes ?? [],
@@ -377,10 +382,14 @@ export default class VisualizerStore {
   };
 
   switchDatabase = async (name: string) => {
-    await this.controller.db.connectToDatabase(name);
+    await perfTimeAsync("kuzu.connect", () =>
+      this.controller.db.connectToDatabase(name)
+    );
 
     // Define graph state of new database
-    const rawGraph = await this.controller.db.snapshotGraphState();
+    const rawGraph = await perfTimeAsync("kuzu.snapshot", () =>
+      this.controller.db.snapshotGraphState()
+    );
     const graph = this.buildGraphFromSnapshotState({
       nodes: rawGraph?.nodes ?? [],
       edges: rawGraph?.edges ?? [],
@@ -405,21 +414,23 @@ export default class VisualizerStore {
       directed: rawGraph?.directed ?? true,
     };
 
-    runInAction(() => {
-      // Update database list
-      this.databases = this.buildDatabases([
-        ...updatedDatabases,
-        currentDatabaseName,
-      ]);
+    perfTime("store.commit", () =>
+      runInAction(() => {
+        // Update database list
+        this.databases = this.buildDatabases([
+          ...updatedDatabases,
+          currentDatabaseName,
+        ]);
 
-      // Switching does not edit either graph, so the revision is left alone;
-      // the target database keeps whatever count its own edits produced.
-      this.database = {
-        name,
-        persistent: this.controller.db.isDatabasePersistent(name),
-        graph,
-      };
-    });
+        // Switching does not edit either graph, so the revision is left alone;
+        // the target database keeps whatever count its own edits produced.
+        this.database = {
+          name,
+          persistent: this.controller.db.isDatabasePersistent(name),
+          graph,
+        };
+      })
+    );
 
     this.publishIgraphGraph(graphSnapshotState);
   };
@@ -781,6 +792,14 @@ export default class VisualizerStore {
   }
 
   private buildGraphFromSnapshotState(snapshot: GraphSnapshotState) {
+    return perfTime(
+      "store.build",
+      () => this.buildGraphFromSnapshotStateUntimed(snapshot),
+      { nodes: snapshot.nodes.length, edges: snapshot.edges.length }
+    );
+  }
+
+  private buildGraphFromSnapshotStateUntimed(snapshot: GraphSnapshotState) {
     const { nodes, nodesMap } = this.buildNodesWithMap(snapshot.nodes);
     const edges = this.buildEdges(snapshot.edges);
     const { nodeTables, nodeTablesMap } = this.buildNodeTablesWithMap(
