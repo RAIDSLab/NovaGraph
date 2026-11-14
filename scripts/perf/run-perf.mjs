@@ -42,7 +42,7 @@ const TIERS = {
 };
 
 function parseArgs(argv) {
-  const args = { tiers: ["s", "m"], label: "run", port: 4173, runs: 1, persistent: true };
+  const args = { tiers: ["s", "m"], label: "run", port: 4173, runs: 1, persistent: true, steps: null };
   for (let i = 0; i < argv.length; i++) {
     const key = argv[i];
     const value = argv[i + 1];
@@ -51,6 +51,7 @@ function parseArgs(argv) {
     else if (key === "--port") args.port = Number(value);
     else if (key === "--runs") args.runs = Number(value);
     else if (key === "--persistent") args.persistent = value !== "off";
+    else if (key === "--steps") args.steps = value.split(",");
     else continue;
     i++;
   }
@@ -274,7 +275,8 @@ async function stepAlgorithm(store, w, { algorithm, args }) {
   };
 }
 
-async function runTier(browser, url, tierKey, persistent) {
+async function runTier(browser, url, tierKey, persistent, steps) {
+  const want = (step) => !steps || steps.includes(step);
   const tier = TIERS[tierKey];
   console.log(`\nTier ${tierKey}: ${tier.nodes} nodes / ${tier.edges} edges`);
   const graph = generateGraph(tier);
@@ -282,8 +284,10 @@ async function runTier(browser, url, tierKey, persistent) {
   const page = await context.newPage();
   const errors = [];
   page.on("pageerror", (err) => errors.push(String(err)));
+  const consoleLog = [];
   page.on("console", (msg) => {
     if (msg.type() === "error") errors.push(msg.text());
+    consoleLog.push(`[${msg.type()}] ${msg.text()}`.slice(0, 400));
   });
   const cdp = await context.newCDPSession(page);
 
@@ -306,27 +310,33 @@ async function runTier(browser, url, tierKey, persistent) {
   const baseDb = await page.evaluate(() => window.__novagraphPerf.store.database.name);
   const out = { tier: tierKey, ...tier, persistent, baseHeapMb: await heapMb(cdp), steps: {} };
 
-  const name = `perf_${tierKey}`;
-  out.steps.import = await runStep(page, cdp, "import", stepImport, {
-    name,
-    persistent,
-    ...graph,
-  });
-  out.steps.edit = await runStep(page, cdp, "edit (add node)", stepEdit, { id: tier.nodes + 1 });
-  out.steps.switch = await runStep(page, cdp, "switch back", stepSwitch, {
-    away: baseDb,
-    back: name,
-  });
-  out.steps.pageRank = await runStep(page, cdp, "pageRank", stepAlgorithm, {
-    algorithm: "pageRank",
-    args: [0.85],
-  });
-  out.steps.bfs = await runStep(page, cdp, "bfs", stepAlgorithm, {
-    algorithm: "bfs",
-    args: [
-      await page.evaluate(() => window.__novagraphPerf.store.database.graph.nodes[0].id),
-    ],
-  });
+  try {
+    const name = `perf_${tierKey}`;
+    out.steps.import = await runStep(page, cdp, "import", stepImport, {
+      name,
+      persistent,
+      ...graph,
+    });
+    if (want("edit")) out.steps.edit = await runStep(page, cdp, "edit (add node)", stepEdit, { id: tier.nodes + 1 });
+    if (want("switch")) out.steps.switch = await runStep(page, cdp, "switch back", stepSwitch, {
+      away: baseDb,
+      back: name,
+    });
+    if (want("pageRank")) out.steps.pageRank = await runStep(page, cdp, "pageRank", stepAlgorithm, {
+      algorithm: "pageRank",
+      args: [0.85],
+    });
+    if (want("bfs")) out.steps.bfs = await runStep(page, cdp, "bfs", stepAlgorithm, {
+      algorithm: "bfs",
+      args: [
+        await page.evaluate(() => window.__novagraphPerf.store.database.graph.nodes[0].id),
+      ],
+    });
+  } catch (error) {
+    error.consoleLog = consoleLog;
+    await context.close();
+    throw error;
+  }
   out.errors = errors;
   if (errors.length) console.log(`  page errors: ${errors.slice(0, 3).join(" | ")}`);
   await context.close();
@@ -361,9 +371,10 @@ async function main() {
     for (let run = 0; run < args.runs; run++) {
       for (const tier of args.tiers) {
         try {
-          results.push({ run, ...(await runTier(browser, url, tier, args.persistent)) });
+          results.push({ run, ...(await runTier(browser, url, tier, args.persistent, args.steps)) });
         } catch (error) {
           console.log(`  tier ${tier} failed: ${error.message.split("\n")[0]}`);
+          if (process.env.PERF_DEBUG) console.log(error.consoleLog?.slice(-40).join("\n"));
           results.push({ run, tier, error: String(error.message) });
         }
       }
