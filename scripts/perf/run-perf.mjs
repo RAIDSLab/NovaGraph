@@ -151,7 +151,13 @@ const PAGE_SETUP = () => {
       longTaskMaxMs: Math.round(tasks.reduce((m, t) => Math.max(m, t.ms), 0)),
     };
   };
+  // Mirrors scale-budget.ts: above this the app holds the igraph sync until a run.
+  w.__perfSyncDeferred = () => {
+    const g = w.__novagraphPerf.store.database.graph;
+    return g.nodes.length > 100_000 || g.edges.length > 200_000;
+  };
   w.__perfWaitFor = async (name, fromTs, timeoutMs) => {
+    if (name === "igraph.workerSync" && w.__perfSyncDeferred()) return false;
     const deadline = performance.now() + timeoutMs;
     while (performance.now() < deadline) {
       if (w.__novagraphPerf.entries.some((e) => e.name === name && e.ts >= fromTs))
