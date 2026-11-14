@@ -73,7 +73,15 @@ export type DatabaseDrawerState = {
   diffHighlight: boolean;
 };
 
-export const emptyDrawerState = (): DatabaseDrawerState => ({
+/**
+ * Each field is observable, but values are stored by reference: algorithm
+ * responses and score arrays can hold one entry per node, and deep proxies
+ * over them cost far more than the data itself. Replace fields, never mutate.
+ */
+export const emptyDrawerState = (): DatabaseDrawerState =>
+  observable(createDrawerState(), {}, { deep: false });
+
+const createDrawerState = (): DatabaseDrawerState => ({
   code: "",
   activeAlgorithm: null,
   activeResponse: null,
@@ -98,7 +106,9 @@ export default class VisualizerStore {
   // CONSTRUCTORS
   constructor() {
     makeObservable(this, {
-      database: observable,
+      // The graph is replaced wholesale on every change; deep proxies over
+      // every node and edge cost seconds and >1 GB on 100k-node graphs.
+      database: observable.ref,
       databases: observable,
       gravity: observable,
       nodeSizeScale: observable,
@@ -110,7 +120,8 @@ export default class VisualizerStore {
       autoPauseOnSimulationEnd: observable,
       linkVisibilityDistanceRange: computed,
       graphRenderSettings: computed,
-      databaseDrawerStateMap: observable,
+      // Values are already observable (see emptyDrawerState); keep them as-is.
+      databaseDrawerStateMap: observable.shallow,
       graphRevisionMap: observable,
       graphRevision: computed,
       initialize: action,
