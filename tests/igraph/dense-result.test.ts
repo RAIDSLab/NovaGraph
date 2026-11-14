@@ -14,15 +14,26 @@ const node = (id: string, pk: string): GraphNode => ({
 });
 
 describe("cosmograph alignment", () => {
-  test("records store index when igraph ids follow edge order", () => {
+  test("numbers igraph vertices in store order", () => {
     const nodes = [node("a", "A"), node("b", "B"), node("c", "C")];
     const edges: GraphEdge[] = [
       { source: "c", target: "a", tableName: "KNOWS" },
     ];
     const compact = toCompactTopology(nodes, edges, false);
-    // Edge endpoints are numbered first: c, a, then isolated b.
-    expect(Array.from(compact.cosmographIndex)).toEqual([2, 0, 1]);
-    expect(compact.labels[0]).toBe("C (Person)");
+    expect(Array.from(compact.cosmographIndex)).toEqual([0, 1, 2]);
+    expect(Array.from(compact.src)).toEqual([2]);
+    expect(Array.from(compact.dst)).toEqual([0]);
+    expect(compact.labels[2]).toBe("C (Person)");
+  });
+
+  test("rejects an edge to an undeclared node", () => {
+    const nodes = [node("a", "A")];
+    const edges: GraphEdge[] = [
+      { source: "a", target: "z", tableName: "KNOWS" },
+    ];
+    expect(() => toCompactTopology(nodes, edges, true)).toThrow(
+      /Inconsistent graph/
+    );
   });
 
   test("scatters igraph scores into store order", () => {

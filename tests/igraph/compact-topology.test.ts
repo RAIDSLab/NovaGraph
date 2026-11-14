@@ -62,6 +62,17 @@ describe("toCompactTopology", () => {
     expect(directed.topologyVersion).toBe(undirected.topologyVersion);
   });
 
+  test("reads the weight column once per edge table", () => {
+    const weighted: GraphEdge[] = [
+      { source: "Person:a", target: "Person:b", tableName: "KNOWS", attributes: { Weight: 2.5 } },
+      { source: "Person:b", target: "Person:a", tableName: "KNOWS", attributes: { Weight: "x" } },
+      { source: "Person:a", target: "Person:a", tableName: "LIKES", attributes: { since: 2020 } },
+    ];
+    const compact = toCompactTopology(nodes, weighted, true);
+    expect(Array.from(compact.weight ?? [])).toEqual([2.5, 0, 0]);
+    expect(toCompactTopology(nodes, edges, true).weight).toBeUndefined();
+  });
+
   test("parseFromCompact rebuilds id maps for algorithm wrappers", () => {
     const compact = toCompactTopology(nodes, edges, true);
     const parse = parseFromCompact(compact, false);

@@ -79,6 +79,12 @@ type GraphSnapshotSource = () => Promise<{
 
 const WORKER_TIMEOUT_MS = 3600_000;
 
+/**
+ * Background syncs wait this long for the graph to settle, so a burst of edits
+ * costs one sync and none of it lands in the frame that shows the edit.
+ */
+export const BACKGROUND_SYNC_DELAY_MS = 300;
+
 export class IgraphController {
   private _worker: Worker | null = null;
   private _messageId = 0;
@@ -94,6 +100,10 @@ export class IgraphController {
   private _syncedGraphVersion: string | null = null;
   private _syncCoalescer: SyncCoalescer<IgraphWorkerGraphSnapshot>;
   private _lastBenchmarkTiming: BenchmarkTimingBuckets | null = null;
+  private _pendingBackgroundSync: {
+    snapshot?: IgraphWorkerGraphSnapshot;
+  } | null = null;
+  private _backgroundSyncTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(getKuzuData: GraphSnapshotSource, getDirection: () => boolean) {
     this._getDirection = getDirection;
@@ -125,6 +135,7 @@ export class IgraphController {
 
   /** Keep the snapshot, but do not build the second WASM graph yet. */
   holdGraphSync(snapshot: IgraphWorkerGraphSnapshot) {
+    this._cancelBackgroundSync();
     this._heldGraphSnapshot = snapshot;
     this.invalidateGraphSync();
   }
@@ -183,12 +194,33 @@ export class IgraphController {
   }
 
   /**
-   * Fire-and-forget background sync after connect or graph edits.
+   * Fire-and-forget background sync after connect or graph edits. Debounced
+   * by BACKGROUND_SYNC_DELAY_MS; the latest snapshot wins, and a run that
+   * starts first flushes it immediately.
    */
   scheduleBackgroundGraphSync(graphSnapshot?: IgraphWorkerGraphSnapshot) {
-    void this._scheduleSync(graphSnapshot).catch((error) => {
+    this._pendingBackgroundSync = { snapshot: graphSnapshot };
+    if (this._backgroundSyncTimer) clearTimeout(this._backgroundSyncTimer);
+    this._backgroundSyncTimer = setTimeout(() => {
+      void this._flushBackgroundSync();
+    }, BACKGROUND_SYNC_DELAY_MS);
+  }
+
+  private _cancelBackgroundSync() {
+    if (this._backgroundSyncTimer) clearTimeout(this._backgroundSyncTimer);
+    this._backgroundSyncTimer = null;
+    this._pendingBackgroundSync = null;
+  }
+
+  private async _flushBackgroundSync(): Promise<void> {
+    const pending = this._pendingBackgroundSync;
+    this._cancelBackgroundSync();
+    if (!pending) return;
+    try {
+      await this._scheduleSync(pending.snapshot);
+    } catch (error) {
       console.warn("[IgraphController] Background graph sync failed:", error);
-    });
+    }
   }
 
   private async _scheduleSync(
@@ -198,6 +230,7 @@ export class IgraphController {
   }
 
   private async _ensureGraphSyncedForRun(): Promise<string> {
+    await this._flushBackgroundSync();
     const epoch = this._graphEpoch;
 
     if (this._syncCoalescer.isInFlight()) {
@@ -327,6 +360,7 @@ export class IgraphController {
   }
 
   async dispose() {
+    this._cancelBackgroundSync();
     if (!this._worker) return;
     try {
       await this._sendMessage("dispose", {});

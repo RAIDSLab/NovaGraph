@@ -136,49 +136,107 @@ export function displayLabelForNode(node: GraphNode): string {
   return `${String(node._primaryKeyValue)} (${node.tableName})`;
 }
 
+/**
+ * Main-thread step of a worker sync. igraph vertex i is store node i, so the
+ * only lookup built here is id -> index; labels and the cosmograph index fall
+ * out of the node order. Use parseKuzuToIgraphInput when a full parse result
+ * (with nodesMap) is needed instead.
+ */
 export function toCompactTopology(
   nodes: GraphNode[],
   edges: GraphEdge[],
   directed: boolean
 ): IgraphWorkerCompactTopology {
-  const parse = parseKuzuToIgraphInput(nodes, edges, directed);
-  const nodeCount = parse.IgraphInput.nodes;
+  const nodeCount = nodes.length;
+  if (nodeCount >= 0x7fffffff) {
+    throw new Error(
+      "Vertex ID exceeds 32-bit signed range expected by igraph 32-bit (WASM)."
+    );
+  }
+
+  const indexOf = new Map<string, number>();
   const nodeIds = new Array<string>(nodeCount);
   const labels = new Array<string>(nodeCount);
   const primaryKeyValues = new Array<string>(nodeCount);
   const tableNames = new Array<string>(nodeCount);
-
-  const storeIndexOf = new Map<string, number>();
-  for (let i = 0; i < nodes.length; i++) storeIndexOf.set(nodes[i].id, i);
   const cosmographIndex = new Int32Array(nodeCount);
-
-  for (const [kuzuId, igraphId] of parse.KuzuToIgraphMap) {
-    nodeIds[igraphId] = kuzuId;
-    const node = parse.nodesMap.get(kuzuId);
-    const pk = node ? String(node._primaryKeyValue) : kuzuId;
-    const table = node?.tableName ?? "";
-    primaryKeyValues[igraphId] = pk;
-    tableNames[igraphId] = table;
-    labels[igraphId] = node ? displayLabelForNode(node) : `${pk} (${table})`;
-    cosmographIndex[igraphId] = storeIndexOf.get(kuzuId) ?? igraphId;
+  for (let i = 0; i < nodeCount; i++) {
+    const node = nodes[i];
+    if (!indexOf.has(node.id)) indexOf.set(node.id, i);
+    nodeIds[i] = node.id;
+    primaryKeyValues[i] = String(node._primaryKeyValue);
+    tableNames[i] = node.tableName;
+    labels[i] = displayLabelForNode(node);
+    cosmographIndex[i] = i;
   }
+
+  const edgeCount = edges.length;
+  const src = new Int32Array(edgeCount);
+  const dst = new Int32Array(edgeCount);
+  let weight: Float64Array | undefined;
+  const weightKeyByTable = new Map<string, string | null>();
+  const nonNumericWeights = createWarnBatch();
+
+  for (let i = 0; i < edgeCount; i++) {
+    const edge = edges[i];
+    const s = indexOf.get(edge.source);
+    const t = indexOf.get(edge.target);
+    if (s === undefined || t === undefined) {
+      throw new Error(
+        `Inconsistent graph: edge ${edge.source} -> ${edge.target} references a node that is not declared.`
+      );
+    }
+    src[i] = s;
+    dst[i] = t;
+
+    const attributes = edge.attributes;
+    if (!attributes) continue;
+    let weightKey = weightKeyByTable.get(edge.tableName);
+    if (weightKey === undefined || (weightKey && !(weightKey in attributes))) {
+      weightKey =
+        Object.keys(attributes).find((key) => key.toLowerCase() === "weight") ??
+        null;
+      weightKeyByTable.set(edge.tableName, weightKey);
+    }
+    if (!weightKey) continue;
+
+    const raw = attributes[weightKey] as unknown;
+    const value =
+      typeof raw === "number"
+        ? raw
+        : raw instanceof Number
+          ? raw.valueOf()
+          : Number.NaN;
+    if (Number.isFinite(value)) {
+      weight ??= new Float64Array(edgeCount);
+      weight[i] = value;
+    } else {
+      nonNumericWeights.note(
+        `[KuzuToIgraphParsing] Non-numeric weight at edge ${i} (${edge.source} -> ${edge.target}); treated as 0.`
+      );
+    }
+  }
+  nonNumericWeights.finish(
+    (total) =>
+      `[KuzuToIgraphParsing] ${total} non-numeric weights were treated as 0.`
+  );
 
   return {
     nodeIds,
     labels,
     primaryKeyValues,
     tableNames,
-    src: parse.IgraphInput.src,
-    dst: parse.IgraphInput.dst,
-    weight:
-      parse.IgraphInput.weight instanceof Float64Array
-        ? parse.IgraphInput.weight
-        : parse.IgraphInput.weight
-          ? Float64Array.from(parse.IgraphInput.weight)
-          : undefined,
+    src,
+    dst,
+    weight,
     cosmographIndex,
     directed,
-    topologyVersion: computeTopologyFingerprintFromInput(parse.IgraphInput),
+    topologyVersion: computeTopologyFingerprintFromInput({
+      nodes: nodeCount,
+      src,
+      dst,
+      weight,
+    }),
   };
 }
 
