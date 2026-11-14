@@ -15,6 +15,7 @@ export type DijkstraAToBOutputData<T = string> = {
   source: T;
   target: T;
   weighted: boolean;
+  reachable?: boolean; // false when target cannot be reached; true for source === target
   path: { from: T; to: T; weight?: number }[];
   totalWeight?: number;
 };
@@ -35,7 +36,8 @@ function _parseResult(
   const path = data.path.map(({ from, to, weight }) => ({
     from: mapLabelBack(from),
     to: mapLabelBack(to),
-    weight: weight != null ? Number(weight) : 0,
+    // Keep undefined for unweighted graphs so the UI counts each hop as 1.
+    weight: weight != null ? Number(weight) : undefined,
   }));
 
   return {
@@ -46,6 +48,7 @@ function _parseResult(
       source: mapLabelBack(data.source),
       target: mapLabelBack(data.target),
       weighted: data.weighted,
+      reachable: data.reachable,
       path,
       totalWeight: data.totalWeight,
     },

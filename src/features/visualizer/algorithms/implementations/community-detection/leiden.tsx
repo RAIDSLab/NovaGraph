@@ -23,7 +23,7 @@ export const leiden = createGraphAlgorithm<LeidenOutputData>({
       id: "leiden-resolution",
       key: "resolution",
       displayName: "Resolution",
-      defaultValue: 0.25,
+      defaultValue: 1,
       min: 0.1,
       max: 2,
       step: 0.01,
@@ -92,18 +92,18 @@ function Leiden(props: GraphAlgorithmResult<LeidenOutputData>) {
         <ul className="text-typography-secondary text-sm list-disc list-inside space-y-1">
           <li>
             Leiden detects communities by iteratively{" "}
-            <span className="font-medium">
-              optimizing modularity (or a related quality)
-            </span>{" "}
+            <span className="font-medium">optimizing modularity</span>{" "}
             while enforcing better connected, well-formed groups.
           </li>
           <li>
             <span className="font-medium">
               Modularity = {modularity.toFixed(2)}
             </span>{" "}
-            and{" "}
+            is the standard modularity (resolution 1), comparable with Louvain
+            and Fast Greedy.{" "}
             <span className="font-medium">Quality = {quality.toFixed(2)}</span>{" "}
-            summarize the partition; compare values only on the{" "}
+            is modularity at the chosen resolution (the value Leiden
+            optimizes); compare it only on the{" "}
             <span className="font-medium">same graph and resolution</span>.
           </li>
           <li>

@@ -44,6 +44,8 @@ function _parseResult(
     colorMap: mapColorMapIds(colorMap, mapIdBack),
     data: {
       algorithm: data.algorithm,
+      hasCircuit: data.hasCircuit,
+      message: data.message,
       path,
     },
   };

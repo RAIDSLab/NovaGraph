@@ -209,8 +209,9 @@ val eulerian_path(void)
         return result;
     }
 
-    IGraphVectorInt vPath;
-    igraph_eulerian_path(&globalGraph, NULL, vPath.vec());
+    IGraphVectorInt vPath, ePath;
+    bool hasWeights = VECTOR(globalWeights) != NULL;
+    igraph_eulerian_path(&globalGraph, ePath.vec(), vPath.vec());
     data.set("hasPath", true);
     if (vPath.size() == 0)
     {
@@ -225,7 +226,7 @@ val eulerian_path(void)
     }
 
     val path = val::array();
-    for (int i = 0; i < vPath.size() - 1; ++i)
+    for (int i = 0; i + 1 < (int)vPath.size(); ++i)
     {
         int src = vPath.at(i);
         int tar = vPath.at(i + 1);
@@ -235,6 +236,8 @@ val eulerian_path(void)
         val link = val::object();
         link.set("from", igraph_get_name(src));
         link.set("to", igraph_get_name(tar));
+        if (hasWeights && (size_t)i < ePath.size())
+            link.set("weight", VECTOR(globalWeights)[ePath.at(i)]);
         path.set(i, link);
     }
     colorMap.set(vPath.at(0), 1);
@@ -277,16 +280,23 @@ val eulerian_circuit(void)
         return result;
     }
 
-    IGraphVectorInt vPath;
-    igraph_eulerian_cycle(&globalGraph, NULL, vPath.vec());
+    IGraphVectorInt vPath, ePath;
+    bool hasWeights = VECTOR(globalWeights) != NULL;
+    igraph_eulerian_cycle(&globalGraph, ePath.vec(), vPath.vec());
     data.set("hasCircuit", true);
     if (vPath.size() == 0)
     {
+        // Must return early: `vPath.size() - 1` below underflows (size_t).
         data.set("message", "Graph has no edges; Eulerian circuit is empty.");
+        data.set("path", val::array());
+        result.set("colorMap", colorMap);
+        result.set("mode", MODE_COLOR_SHADE_DEFAULT);
+        result.set("data", data);
+        return result;
     }
 
     val path = val::array();
-    for (int i = 0; i < vPath.size() - 1; ++i)
+    for (int i = 0; i + 1 < (int)vPath.size(); ++i)
     {
         int src = vPath.at(i);
         int tar = vPath.at(i + 1);
@@ -296,6 +306,8 @@ val eulerian_circuit(void)
         val link = val::object();
         link.set("from", igraph_get_name(src));
         link.set("to", igraph_get_name(tar));
+        if (hasWeights && (size_t)i < ePath.size())
+            link.set("weight", VECTOR(globalWeights)[ePath.at(i)]);
         path.set(i, link);
     }
 
@@ -348,7 +360,8 @@ val missing_edge_prediction(int numSamples, int numBins)
     igraph_hrg_fit(&globalGraph, &hrg, false, 0);
 
     // predict missing edges
-    igraph_hrg_predict(&globalGraph, predicted_edges.vec(), probabilities.vec(), &hrg, false, numSamples, numBins);
+    // start=true: continue from the HRG fitted above instead of re-fitting from scratch.
+    igraph_hrg_predict(&globalGraph, predicted_edges.vec(), probabilities.vec(), &hrg, true, numSamples, numBins);
 
     struct Predicted
     {

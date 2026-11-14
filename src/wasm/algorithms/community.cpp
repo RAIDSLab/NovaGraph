@@ -53,7 +53,8 @@ val louvain(igraph_real_t resolution)
 
     throw_error_if_directed("Louvain");
     igraph_community_multilevel(&globalGraph, igraph_weights(), resolution, membership.vec(), NULL, modularity.vec());
-    igraph_modularity(&globalGraph, membership.vec(), igraph_weights(), resolution, IGRAPH_DIRECTED, &modularity_metric);
+    // Report standard (resolution = 1) modularity so it is comparable across runs.
+    igraph_modularity(&globalGraph, membership.vec(), igraph_weights(), 1.0, IGRAPH_DIRECTED, &modularity_metric);
 
     val data = val::object();
     stream << std::fixed << std::setprecision(2) << modularity_metric;
@@ -69,8 +70,19 @@ val leiden(igraph_real_t resolution)
     std::stringstream stream, stream2;
 
     throw_error_if_directed("Leiden");
-    igraph_community_leiden(&globalGraph, igraph_weights(), NULL, resolution, 0.01, false, n_iterations, membership.vec(), NULL, &quality);
-    igraph_modularity(&globalGraph, membership.vec(), igraph_weights(), resolution, IGRAPH_DIRECTED, &modularity_metric);
+
+    // igraph's C Leiden optimises CPM when node_weights == NULL (every node
+    // weight = 1), which with resolution ~1 yields singleton communities.
+    // To optimise modularity, igraph documents: node weights = (weighted)
+    // degree and resolution = gamma / (2m).
+    IGraphVector node_strength;
+    igraph_strength(&globalGraph, node_strength.vec(), igraph_vss_all(), IGRAPH_ALL, IGRAPH_LOOPS, igraph_weights());
+    igraph_real_t two_m = igraph_vector_sum(node_strength.vec());
+    igraph_real_t leiden_resolution = two_m > 0 ? resolution / two_m : resolution;
+
+    igraph_community_leiden(&globalGraph, igraph_weights(), node_strength.vec(), leiden_resolution, 0.01, false, n_iterations, membership.vec(), NULL, &quality);
+    // Report standard (resolution = 1) modularity so it is comparable across runs.
+    igraph_modularity(&globalGraph, membership.vec(), igraph_weights(), 1.0, IGRAPH_DIRECTED, &modularity_metric);
 
     val data = val::object();
     stream << std::fixed << std::setprecision(2) << modularity_metric;
@@ -87,7 +99,40 @@ val fast_greedy(void)
     std::stringstream stream;
 
     throw_error_if_directed("Fast-Greedy");
-    igraph_community_fastgreedy(&globalGraph, igraph_weights(), NULL, modularity.vec(), membership.vec());
+
+    // Fast-greedy rejects multigraphs (e.g. a directed graph with A->B and
+    // B->A, viewed as undirected). Collapse parallel edges into one edge whose
+    // weight is the sum, which preserves the modularity of every partition.
+    igraph_t simple;
+    igraph_copy(&simple, &globalGraph);
+    {
+        IGraphVector w;
+        igraph_integer_t m = igraph_ecount(&globalGraph);
+        igraph_vector_t *gw = igraph_weights();
+        for (igraph_integer_t e = 0; e < m; ++e)
+            w.push_back(gw ? VECTOR(*gw)[e] : 1.0);
+        igraph_cattribute_EAN_setv(&simple, "weight", w.vec());
+    }
+    igraph_attribute_combination_t comb;
+    igraph_attribute_combination(&comb,
+                                 "weight", IGRAPH_ATTRIBUTE_COMBINE_SUM,
+                                 "", IGRAPH_ATTRIBUTE_COMBINE_IGNORE,
+                                 IGRAPH_NO_MORE_ATTRIBUTES);
+    igraph_simplify(&simple, true, false, &comb);
+    igraph_attribute_combination_destroy(&comb);
+
+    IGraphVector simple_weights;
+    igraph_cattribute_EANV(&simple, "weight", igraph_ess_all(IGRAPH_EDGEORDER_ID), simple_weights.vec());
+    try
+    {
+        igraph_community_fastgreedy(&simple, simple_weights.vec(), NULL, modularity.vec(), membership.vec());
+    }
+    catch (...)
+    {
+        igraph_destroy(&simple);
+        throw;
+    }
+    igraph_destroy(&simple);
 
     val data = val::object();
     stream << std::fixed << std::setprecision(2) << modularity.max();
@@ -109,7 +154,12 @@ val local_clustering_coefficient(void)
     IGraphVector res;
     igraph_transitivity_local_undirected(&globalGraph, res.vec(), igraph_vss_all(), IGRAPH_TRANSITIVITY_ZERO);
 
-    igraph_real_t global_transitivity = res.avg_ignore_zeros();
+    // Global clustering coefficient (transitivity) = 3 * triangles / connected triples.
+    igraph_real_t global_transitivity = 0;
+    igraph_transitivity_undirected(&globalGraph, &global_transitivity, IGRAPH_TRANSITIVITY_ZERO);
+    // Average of the local coefficients (nodes with degree < 2 count as 0).
+    igraph_real_t average_coefficient = 0;
+    igraph_transitivity_avglocal_undirected(&globalGraph, &average_coefficient, IGRAPH_TRANSITIVITY_ZERO);
     const size_t n = res.size();
     std::vector<double> scores(n);
     double max_value = 0;
@@ -136,6 +186,9 @@ val local_clustering_coefficient(void)
     val data = val::object();
     data.set("algorithm", "Local Clustering Coefficient");
     data.set("global_coefficient", std::stod(stream.str()));
+    std::stringstream stream2;
+    stream2 << std::fixed << std::setprecision(4) << average_coefficient;
+    data.set("average_coefficient", std::stod(stream2.str()));
 
     val result = val::object();
     result.set("scores", copyFloat64(scores.data(), n));
@@ -192,7 +245,7 @@ val k_core(int k)
     for (igraph_integer_t i = 0; i < vertices_to_keep.size(); ++i)
     {
         igraph_integer_t v = vertices_to_keep.at(i);
-        cores.set(v, v);
+        cores.set(i, v); // dense array (was indexed by vertex id -> holes)
     }
     data.set("cores", cores);
     data.set("k", k);

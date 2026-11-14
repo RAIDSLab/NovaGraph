@@ -68,7 +68,7 @@ function Jaccard(props: GraphAlgorithmResult<JaccardSimilarityOutputData>) {
           <div className="flex items-start justify-between gap-4">
             <span className="text-typography-secondary">Max Similarity:</span>
             <span className="min-w-0 text-right font-medium text-typography-primary break-words">
-              {maxSimilarity.similarity}
+              {maxSimilarity.similarity?.toFixed(2) ?? "—"}
             </span>
           </div>
         </div>
@@ -111,7 +111,7 @@ function Jaccard(props: GraphAlgorithmResult<JaccardSimilarityOutputData>) {
             <span className="font-medium">{maxSimilarity.node1}</span> ↔{" "}
             <span className="font-medium">{maxSimilarity.node2}</span> with{" "}
             <span className="font-medium">
-              {maxSimilarity.similarity.toFixed(2)}
+              {maxSimilarity.similarity?.toFixed(2) ?? "—"}
             </span>
             .
           </li>

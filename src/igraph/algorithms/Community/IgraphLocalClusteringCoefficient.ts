@@ -10,7 +10,8 @@ import type { AlgorithmTimedResult } from "~/igraph/utils/runIgraphAlgo";
 
 export type LocalClusteringCoefficientOutputData<T = string> = {
   algorithm: string;
-  global_coefficient: number;
+  global_coefficient: number; // 4 dp, transitivity = 3 * triangles / connected triples
+  average_coefficient: number; // 4 dp, mean of local coefficients (degree < 2 -> 0)
   coefficients: {
     node: T;
     value: number;

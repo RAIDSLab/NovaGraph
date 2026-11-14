@@ -13,7 +13,7 @@ import type { AlgorithmTimedResult } from "~/igraph/utils/runIgraphAlgo";
 
 export type LeidenOutputData = {
   algorithm?: string;
-  modularity: number;
+  modularity: number; // standard modularity (resolution = 1)
   quality: number;
   communities: CommunityGroup[];
   membership?: Int32Array;

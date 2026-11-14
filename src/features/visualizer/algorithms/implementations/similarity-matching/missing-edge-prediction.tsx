@@ -18,7 +18,8 @@ export const missingEdgePrediction =
         id: "missing-edge-prediction-sample-size",
         key: "sample_size",
         displayName: "Sample Size (Accuracy)",
-        defaultValue: 2,
+        // Very small sample sizes give noisy, overconfident probabilities.
+        defaultValue: 500,
         min: 1,
         step: 1,
         required: true,
