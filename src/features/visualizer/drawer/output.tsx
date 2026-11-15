@@ -137,14 +137,17 @@ const OutputTabContent = observer(function OutputTabContent({
     }
   }, [isBaselineStale, diffHighlight, setDiffHighlight]);
 
-  // Also drives the diff CSV export; the canvas overlay derives its own copy.
+  // Drives the diff CSV export; the canvas overlay derives its own copy.
+  // Only computed while the compare view is open: it ranks every node of both
+  // runs, ~0.5 s on 100k nodes, which every run after the first used to pay.
+  const computeDiff = showCompare && viewMode === "compare";
   const diffComputation = useCompareComputation({
-    previousSummary: showCompare ? baseline?.summary : null,
+    previousSummary: computeDiff ? baseline?.summary : null,
     previousAlgorithm: baseline?.algorithm,
     previousRevisionMatches: baseline
       ? baseline.graphRevision === graphRevision
       : false,
-    currentResponse: showCompare ? comparableResponse : null,
+    currentResponse: computeDiff ? comparableResponse : null,
     currentAlgorithm: activeAlgorithm,
     currentRevisionMatches: activeGraphRevision === graphRevision,
     nodes: database!.graph.nodes,
