@@ -11,7 +11,19 @@
  *
  * Usage:
  *   node scripts/perf/run-perf.mjs [--tiers s,m,l] [--label name] [--port 4173]
- *     [--runs 1] [--persistent on|off]
+ *     [--runs 1] [--persistent on|off] [--steps a,b] [--gpu] [--headed]
+ *
+ * By default Chromium renders with SwiftShader (software WebGL), so frame
+ * times measure CPU rasterisation, not what a user with a GPU sees: an idle
+ * frame of a 100k-node graph alone takes ~2 s. Algorithm steps therefore
+ * record `idleFrameMs` and `renderNetMs` (render minus two idle frames).
+ * `--gpu` drops SwiftShader for the hardware GPU; `--headed` shows the window,
+ * which some drivers need before they hand out a GPU context. The renderer
+ * actually used is saved per tier as `glRenderer`.
+ *
+ * Every step also reports `glLive`: WebGL framebuffers, buffers and textures
+ * created minus deleted during the step. The `repeat` step runs one algorithm
+ * ten times; a count that grows with each run is a GPU memory leak.
  *
  * --persistent on (default) mirrors the import dialog's default: Kuzu in its
  * worker, saved to IDBFS. off uses the in-memory JS graph manager.
@@ -42,10 +54,23 @@ const TIERS = {
 };
 
 function parseArgs(argv) {
-  const args = { tiers: ["s", "m"], label: "run", port: 4173, runs: 1, persistent: true, steps: null };
+  const args = {
+    tiers: ["s", "m"],
+    label: "run",
+    port: 4173,
+    runs: 1,
+    persistent: true,
+    steps: null,
+    gpu: false,
+    headed: false,
+  };
   for (let i = 0; i < argv.length; i++) {
     const key = argv[i];
     const value = argv[i + 1];
+    if (key === "--gpu" || key === "--headed") {
+      args[key.slice(2)] = true;
+      continue;
+    }
     if (key === "--tiers") args.tiers = value.split(",");
     else if (key === "--label") args.label = value;
     else if (key === "--port") args.port = Number(value);
@@ -126,6 +151,40 @@ async function heapMb(cdp) {
   return Math.round(usedSize / 1e6);
 }
 
+/**
+ * Runs before any page script: counts live WebGL objects so a step can tell
+ * whether it released what it allocated.
+ */
+const GL_COUNTER = () => {
+  const live = { framebuffers: 0, buffers: 0, textures: 0 };
+  window.__glLive = () => ({ ...live });
+  const kinds = [
+    ["createFramebuffer", "deleteFramebuffer", "framebuffers"],
+    ["createBuffer", "deleteBuffer", "buffers"],
+    ["createTexture", "deleteTexture", "textures"],
+  ];
+  for (const Ctx of [window.WebGLRenderingContext, window.WebGL2RenderingContext]) {
+    if (!Ctx) continue;
+    for (const [create, del, key] of kinds) {
+      const origCreate = Ctx.prototype[create];
+      const origDelete = Ctx.prototype[del];
+      Ctx.prototype[create] = function (...a) {
+        const obj = origCreate.apply(this, a);
+        if (obj) live[key]++;
+        return obj;
+      };
+      Ctx.prototype[del] = function (obj, ...a) {
+        // Count each object once even if the caller deletes it twice.
+        if (obj && !obj.__perfDeleted) {
+          obj.__perfDeleted = true;
+          live[key]--;
+        }
+        return origDelete.call(this, obj, ...a);
+      };
+    }
+  }
+};
+
 /** Installed once per page: long-task observer and helpers used by steps. */
 const PAGE_SETUP = () => {
   const w = window;
@@ -137,6 +196,33 @@ const PAGE_SETUP = () => {
   }).observe({ type: "longtask", buffered: true });
   w.__perfFrames = () =>
     new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+  w.__perfFrame = () => new Promise((r) => requestAnimationFrame(r));
+  /** Median of three frame intervals while nothing changes. */
+  w.__perfIdleFrame = async () => {
+    await w.__perfFrame();
+    const gaps = [];
+    for (let i = 0; i < 3; i++) {
+      const s = performance.now();
+      await w.__perfFrame();
+      gaps.push(performance.now() - s);
+    }
+    return Math.round(gaps.sort((a, b) => a - b)[1]);
+  };
+  w.__perfGlDelta = (before) => {
+    const now = w.__glLive();
+    return {
+      framebuffers: now.framebuffers - before.framebuffers,
+      buffers: now.buffers - before.buffers,
+      textures: now.textures - before.textures,
+    };
+  };
+  w.__perfFindAlgorithm = (title) => {
+    for (const group of w.__novagraphPerf.algorithms) {
+      const found = group.algorithms.find((a) => a.title === title);
+      if (found) return found;
+    }
+    throw new Error(`No algorithm titled ${title}`);
+  };
   w.__perfWindow = (fromTs) => {
     const perf = w.__novagraphPerf;
     const phases = {};
@@ -174,20 +260,31 @@ async function runStep(page, cdp, name, fn, arg) {
     async ({ source, arg }) => {
       const w = window;
       const store = w.__novagraphPerf.store;
+      const glBefore = w.__glLive();
       const start = performance.now();
       // eslint-disable-next-line no-new-func
       const step = new Function("store", "w", "arg", `return (${source})(store, w, arg);`);
       const marks = await step(store, w, arg);
       const totalMs = Math.round(performance.now() - start);
-      return { totalMs, marks, ...w.__perfWindow(start) };
+      return {
+        totalMs,
+        marks,
+        glLive: w.__perfGlDelta(glBefore),
+        ...w.__perfWindow(start),
+      };
     },
     { source: fn.toString(), arg }
   );
   result.heapMb = await heapMb(cdp);
+  const net = result.marks?.renderNetMs;
+  const gl = result.glLive;
   console.log(
     `  ${name.padEnd(16)} total=${String(result.totalMs).padStart(6)}ms  ` +
-      `longTasks=${result.longTaskTotalMs}ms (max ${result.longTaskMaxMs})  heap=${result.heapMb}MB`
+      `longTasks=${result.longTaskTotalMs}ms (max ${result.longTaskMaxMs})  heap=${result.heapMb}MB` +
+      (net != null ? `  commit=${result.marks.commitMs}ms renderNet=${net}ms (idle frame ${result.marks.idleFrameMs}ms)` : "") +
+      `  glLive=+${gl.framebuffers}fb/+${gl.buffers}buf/+${gl.textures}tex`
   );
+  if (result.marks?.perRunGl) console.log(`    framebuffers left per run: ${result.marks.perRunGl}`);
   return result;
 }
 
@@ -259,19 +356,76 @@ async function stepSwitch(store, w, { away, back }) {
   };
 }
 
+/**
+ * Controller call plus `setActiveResponse`: the canvas path only.
+ * `commitMs` is the synchronous React/Cosmograph work after the store update;
+ * `renderMs` runs until the second frame after it.
+ */
 async function stepAlgorithm(store, w, { algorithm, args }) {
+  const idleFrameMs = await w.__perfIdleFrame();
   const igraph = store.controller.getAlgorithm();
   const t0 = performance.now();
   const response = await igraph[algorithm](...args);
   const t1 = performance.now();
   store.setActiveResponse(response);
   const t2 = performance.now();
+  await new Promise((r) => setTimeout(r, 0));
+  const tc = performance.now();
   await w.__perfFrames();
   const t3 = performance.now();
   return {
+    idleFrameMs,
     runMs: Math.round(t1 - t0),
     storeSetMs: Math.round(t2 - t1),
+    commitMs: Math.round(tc - t2),
     renderMs: Math.round(t3 - t2),
+    renderNetMs: Math.max(0, Math.round(t3 - t2 - 2 * idleFrameMs)),
+  };
+}
+
+/**
+ * What the Run button does: the definition's `wasmFunction`, then
+ * `commitAlgorithmRun`, which also archives the previous run for Compare and
+ * renders the output panel.
+ */
+async function stepUiAlgorithm(store, w, { title, args }) {
+  const idleFrameMs = await w.__perfIdleFrame();
+  const algorithm = w.__perfFindAlgorithm(title);
+  const t0 = performance.now();
+  const response = await algorithm.wasmFunction(store.controller.getAlgorithm(), args);
+  const t1 = performance.now();
+  store.commitAlgorithmRun(algorithm, response, "");
+  const t2 = performance.now();
+  await new Promise((r) => setTimeout(r, 0));
+  const tc = performance.now();
+  await w.__perfFrames();
+  const t3 = performance.now();
+  return {
+    idleFrameMs,
+    runMs: Math.round(t1 - t0),
+    storeSetMs: Math.round(t2 - t1),
+    commitMs: Math.round(tc - t2),
+    renderMs: Math.round(t3 - t2),
+    renderNetMs: Math.max(0, Math.round(t3 - t2 - 2 * idleFrameMs)),
+  };
+}
+
+/** One algorithm `times` times; framebuffers left behind per run expose leaks. */
+async function stepRepeat(store, w, { title, args, times }) {
+  const algorithm = w.__perfFindAlgorithm(title);
+  const perRun = [];
+  const start = performance.now();
+  for (let i = 0; i < times; i++) {
+    const before = w.__glLive();
+    const response = await algorithm.wasmFunction(store.controller.getAlgorithm(), args);
+    store.commitAlgorithmRun(algorithm, response, "");
+    await w.__perfFrames();
+    perRun.push(w.__perfGlDelta(before).framebuffers);
+  }
+  return {
+    runs: times,
+    avgMs: Math.round((performance.now() - start) / times),
+    perRunGl: perRun.join(","),
   };
 }
 
@@ -290,6 +444,7 @@ async function runTier(browser, url, tierKey, persistent, steps) {
     consoleLog.push(`[${msg.type()}] ${msg.text()}`.slice(0, 400));
   });
   const cdp = await context.newCDPSession(page);
+  await context.addInitScript(GL_COUNTER);
 
   await page.goto(`${url}/app`);
   try {
@@ -308,7 +463,20 @@ async function runTier(browser, url, tierKey, persistent, steps) {
   }
   await page.evaluate(PAGE_SETUP);
   const baseDb = await page.evaluate(() => window.__novagraphPerf.store.database.name);
-  const out = { tier: tierKey, ...tier, persistent, baseHeapMb: await heapMb(cdp), steps: {} };
+  const glRenderer = await page.evaluate(() => {
+    const gl = document.createElement("canvas").getContext("webgl");
+    const ext = gl?.getExtension("WEBGL_debug_renderer_info");
+    return ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : "unknown";
+  });
+  console.log(`  WebGL renderer: ${glRenderer}`);
+  const out = {
+    tier: tierKey,
+    ...tier,
+    persistent,
+    glRenderer,
+    baseHeapMb: await heapMb(cdp),
+    steps: {},
+  };
 
   try {
     const name = `perf_${tierKey}`;
@@ -331,6 +499,15 @@ async function runTier(browser, url, tierKey, persistent, steps) {
       args: [
         await page.evaluate(() => window.__novagraphPerf.store.database.graph.nodes[0].id),
       ],
+    });
+    if (want("uiLouvain")) out.steps.uiLouvain = await runStep(page, cdp, "ui louvain", stepUiAlgorithm, {
+      title: "Louvain Algorithm",
+      args: [1],
+    });
+    if (want("repeat")) out.steps.repeat = await runStep(page, cdp, "repeat pageRank", stepRepeat, {
+      title: "Page Rank",
+      args: [0.85],
+      times: 10,
     });
   } catch (error) {
     error.consoleLog = consoleLog;
@@ -362,10 +539,13 @@ function chromeExecutable() {
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   const { server, url } = await startServer(args.port);
+  const glArgs = args.gpu
+    ? ["--ignore-gpu-blocklist", "--enable-gpu"]
+    : ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"];
   const browser = await chromium.launch({
-    headless: true,
+    headless: !args.headed,
     executablePath: chromeExecutable(),
-    args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--js-flags=--expose-gc"],
+    args: [...glArgs, "--js-flags=--expose-gc"],
   });
   const results = [];
   try {

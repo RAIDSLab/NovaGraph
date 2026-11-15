@@ -11,6 +11,7 @@ import { StoreProvider } from "./hooks/use-store";
 import CodeOutputDrawer from "./drawer";
 import BenchmarkTimingOverlay from "./benchmark-timing-overlay";
 import { ProductTour, VisualizerUiProvider } from "./user-guide";
+import ALL_ALGORITHMS from "./algorithms/implementations";
 
 import { isBenchmarkTimingEnabled } from "~/igraph/benchmark-timing";
 import { perfExpose } from "~/lib/perf-probe";
@@ -20,6 +21,7 @@ const Visualizer = observer(() => {
 
   useEffect(() => {
     perfExpose("store", store);
+    perfExpose("algorithms", ALL_ALGORITHMS);
     store.initialize();
     return () => store.cleanup();
   }, []);
