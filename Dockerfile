@@ -81,12 +81,16 @@ RUN em++ wasm/*.cpp wasm/algorithms/*.cpp wasm/generators/*.cpp -o graph.js \
 FROM node:22-slim AS base-deps
 WORKDIR /src
 COPY package.json package-lock.json ./
+# Applied by the postinstall script (patch-package).
+COPY patches ./patches
 
 FROM base-deps AS development-deps
 RUN npm ci
 
 FROM base-deps AS production-deps
-RUN npm ci --omit=dev
+# The production image only serves build/client, so patched browser libraries
+# are not needed here, and patch-package is a dev dependency.
+RUN npm ci --omit=dev --ignore-scripts
 
 FROM development-deps AS build
 # Build arguments for Kuzu configuration (can be passed during docker build)
