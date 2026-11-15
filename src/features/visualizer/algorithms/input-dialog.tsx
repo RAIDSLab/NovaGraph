@@ -31,10 +31,16 @@ import {
 import {
   computePrimaryPreparedInvokeMs,
   emptyBenchmarkTiming,
+  isBenchmarkTimingEnabled,
   logBenchmarkTiming,
 } from "~/igraph/benchmark-timing";
 
 const RENDER_DONE_TIMEOUT_MS = 15_000;
+
+const summarizeTypedArrays = (_key: string, value: unknown) =>
+  ArrayBuffer.isView(value) && !(value instanceof DataView)
+    ? `<${value.constructor.name} length=${(value as unknown as ArrayLike<number>).length}>`
+    : value;
 
 const waitForRenderDone = (runId: string): Promise<void> =>
   new Promise((resolve) => {
@@ -149,12 +155,19 @@ export default function InputDialog({
         };
         timing.primary_prepared_invoke_ms = computePrimaryPreparedInvokeMs(timing);
 
-        const outputPreview = JSON.stringify(
-          "data" in algorithmResponse ? algorithmResponse.data : algorithmResponse
-        );
-        console.log(
-          `[Algorithm Output] ${algorithm.title}: ${outputPreview.slice(0, 2000)}`
-        );
+        if (isBenchmarkTimingEnabled()) {
+          // Dense per-node arrays are summarised: stringifying them in full
+          // cost ~90 ms and 14 MB at 500k nodes for a 2000-char preview.
+          const outputPreview = JSON.stringify(
+            "data" in algorithmResponse
+              ? algorithmResponse.data
+              : algorithmResponse,
+            summarizeTypedArrays
+          );
+          console.log(
+            `[Algorithm Output] ${algorithm.title}: ${outputPreview.slice(0, 2000)}`
+          );
+        }
         logBenchmarkTiming({
           operation: algorithm.title,
           timing,
