@@ -1,8 +1,8 @@
 diff --git a/node_modules/@cosmograph/cosmos/dist/index.js b/node_modules/@cosmograph/cosmos/dist/index.js
-index 5c19eed..a1a06cd 100644
+index 5c19eed..f2183ba 100644
 --- a/node_modules/@cosmograph/cosmos/dist/index.js
 +++ b/node_modules/@cosmograph/cosmos/dist/index.js
-@@ -239,9 +239,43 @@ function destroyFramebuffer(fbo) {
+@@ -239,8 +239,58 @@ function destroyFramebuffer(fbo) {
          return;
      // eslint-disable-next-line @typescript-eslint/no-explicit-any
      if ((_a = fbo === null || fbo === void 0 ? void 0 : fbo._framebuffer) === null || _a === void 0 ? void 0 : _a.framebuffer) {
@@ -15,8 +15,8 @@ index 5c19eed..a1a06cd 100644
 +            if (((_b = texture === null || texture === void 0 ? void 0 : texture._texture) === null || _b === void 0 ? void 0 : _b.refCount) > 0)
 +                texture.destroy();
 +        });
-     }
- }
++    }
++}
 +/**
 + * NovaGraph patch: write a size x size RGBA float texture. A live framebuffer
 + * of the same size is updated in place: allocating a new one leaked the old
@@ -28,7 +28,7 @@ index 5c19eed..a1a06cd 100644
 +        previous.width === size && previous.height === size) {
 +        previous.color[0].subimage({ data: state, width: size, height: size });
 +        return previous;
-+    }
+     }
 +    destroyFramebuffer(previous);
 +    return reglInstance.framebuffer({
 +        color: reglInstance.texture({ data: state, width: size, height: size, type: 'float' }),
@@ -36,40 +36,80 @@ index 5c19eed..a1a06cd 100644
 +        stencil: false,
 +    });
 +}
++/**
++ * NovaGraph patch: accessors return a few shared colour values, so convert
++ * each distinct value once instead of once per node or link (the default
++ * link colour was parsed by d3-color for every uncoloured link).
++ */
++function createRgbaCache() {
++    const cache = new Map();
++    return (value) => {
++        let rgba = cache.get(value);
++        if (rgba === undefined) {
++            rgba = getRgbaColor(value);
++            cache.set(value, rgba);
++        }
++        return rgba;
++    };
++}
 +/** NovaGraph patch: refill a live regl buffer instead of leaking it. */
 +function writeBuffer(reglInstance, previous, data) {
 +    var _a;
 +    if ((_a = previous === null || previous === void 0 ? void 0 : previous._buffer) === null || _a === void 0 ? void 0 : _a.buffer)
 +        return previous(data);
 +    return reglInstance.buffer(data);
-+}
+ }
  function destroyBuffer(fbo) {
      var _a;
-     if (!fbo)
-@@ -1571,7 +1605,7 @@ class Lines extends CoreModule {
-             const rgba = getRgbaColor(c);
-             instancePoints.push(rgba);
+@@ -1564,38 +1614,46 @@ class Lines extends CoreModule {
+     }
+     updateColor() {
+         const { reglInstance, config, data } = this;
+-        const instancePoints = [];
++        // NovaGraph patch: one flat Float32Array instead of an array per link.
++        const colors = new Float32Array(data.completeLinks.size * 4);
++        const toRgba = createRgbaCache();
++        let i = 0;
+         data.completeLinks.forEach(l => {
+             var _a;
+             const c = (_a = getValue(l, config.linkColor)) !== null && _a !== void 0 ? _a : defaultLinkColor;
+-            const rgba = getRgbaColor(c);
+-            instancePoints.push(rgba);
++            const rgba = toRgba(c);
++            colors[i++] = rgba[0];
++            colors[i++] = rgba[1];
++            colors[i++] = rgba[2];
++            colors[i++] = rgba[3];
          });
 -        this.colorBuffer = reglInstance.buffer(instancePoints);
-+        this.colorBuffer = writeBuffer(reglInstance, this.colorBuffer, instancePoints);
++        this.colorBuffer = writeBuffer(reglInstance, this.colorBuffer, { data: colors, dimension: 4 });
      }
      updateWidth() {
          const { reglInstance, config, data } = this;
-@@ -1580,7 +1614,7 @@ class Lines extends CoreModule {
+-        const instancePoints = [];
++        const widths = new Float32Array(data.completeLinks.size);
++        let i = 0;
+         data.completeLinks.forEach(l => {
              const linkWidth = getValue(l, config.linkWidth);
-             instancePoints.push([linkWidth !== null && linkWidth !== void 0 ? linkWidth : defaultLinkWidth]);
+-            instancePoints.push([linkWidth !== null && linkWidth !== void 0 ? linkWidth : defaultLinkWidth]);
++            widths[i++] = linkWidth !== null && linkWidth !== void 0 ? linkWidth : defaultLinkWidth;
          });
 -        this.widthBuffer = reglInstance.buffer(instancePoints);
-+        this.widthBuffer = writeBuffer(reglInstance, this.widthBuffer, instancePoints);
++        this.widthBuffer = writeBuffer(reglInstance, this.widthBuffer, { data: widths, dimension: 1 });
      }
      updateArrow() {
          const { reglInstance, config, data } = this;
-@@ -1590,12 +1624,12 @@ class Lines extends CoreModule {
+-        const instancePoints = [];
++        const arrows = new Float32Array(data.completeLinks.size);
++        let i = 0;
+         data.completeLinks.forEach(l => {
+             var _a;
              const useArrow = (_a = getValue(l, config.linkArrows)) !== null && _a !== void 0 ? _a : defaultConfigValues.arrowLinks;
-             instancePoints.push([useArrow ? 1.0 : 0.0]);
+-            instancePoints.push([useArrow ? 1.0 : 0.0]);
++            arrows[i++] = useArrow ? 1.0 : 0.0;
          });
 -        this.arrowBuffer = reglInstance.buffer(instancePoints);
-+        this.arrowBuffer = writeBuffer(reglInstance, this.arrowBuffer, instancePoints);
++        this.arrowBuffer = writeBuffer(reglInstance, this.arrowBuffer, { data: arrows, dimension: 1 });
      }
      updateCurveLineGeometry() {
          const { reglInstance, config: { curvedLinks, curvedLinkSegments } } = this;
@@ -79,7 +119,7 @@ index 5c19eed..a1a06cd 100644
      }
      destroy() {
          destroyBuffer(this.colorBuffer);
-@@ -1605,7 +1639,7 @@ class Lines extends CoreModule {
+@@ -1605,36 +1663,27 @@ class Lines extends CoreModule {
      }
  }
  
@@ -88,7 +128,18 @@ index 5c19eed..a1a06cd 100644
      var _a;
      if (textureSize === 0)
          return undefined;
-@@ -1622,19 +1656,9 @@ function createColorBuffer(data, reglInstance, textureSize, colorAccessor) {
++    const toRgba = createRgbaCache();
+     const initialState = new Float32Array(textureSize * textureSize * 4);
+     for (let i = 0; i < data.nodes.length; ++i) {
+         const sortedIndex = data.getSortedIndexByInputIndex(i);
+         const node = data.nodes[i];
+         if (node && sortedIndex !== undefined) {
+             const c = (_a = getValue(node, colorAccessor, i)) !== null && _a !== void 0 ? _a : defaultNodeColor;
+-            const rgba = getRgbaColor(c);
++            const rgba = toRgba(c);
+             initialState[sortedIndex * 4 + 0] = rgba[0];
+             initialState[sortedIndex * 4 + 1] = rgba[1];
+             initialState[sortedIndex * 4 + 2] = rgba[2];
              initialState[sortedIndex * 4 + 3] = rgba[3];
          }
      }
@@ -110,7 +161,7 @@ index 5c19eed..a1a06cd 100644
      if (textureSize === 0)
          return undefined;
      // Greyout status: 0 - false, highlighted or normal point; 1 - true, greyout point
-@@ -1645,17 +1669,7 @@ function createGreyoutStatusBuffer(selectedIndices, reglInstance, textureSize) {
+@@ -1645,17 +1694,7 @@ function createGreyoutStatusBuffer(selectedIndices, reglInstance, textureSize) {
              initialState[selectedIndex * 4] = 0;
          }
      }
@@ -129,7 +180,7 @@ index 5c19eed..a1a06cd 100644
  }
  
  var drawPointsFrag = "#ifdef GL_ES\nprecision highp float;\n#define GLSLIFY 1\n#endif\nvarying vec2 index;varying vec3 rgbColor;varying float alpha;const float smoothing=0.9;void main(){if(alpha==0.0){discard;}float r=0.0;float delta=0.0;vec2 cxy=2.0*gl_PointCoord-1.0;r=dot(cxy,cxy);float opacity=alpha*(1.0-smoothstep(smoothing,1.0,r));gl_FragColor=vec4(rgbColor,opacity);}"; // eslint-disable-line
-@@ -1680,7 +1694,7 @@ function getNodeSize(node, sizeAccessor, index) {
+@@ -1680,7 +1719,7 @@ function getNodeSize(node, sizeAccessor, index) {
      const size = getValue(node, sizeAccessor, index);
      return size !== null && size !== void 0 ? size : defaultNodeSize;
  }
@@ -138,7 +189,7 @@ index 5c19eed..a1a06cd 100644
      if (pointTextureSize === 0)
          return undefined;
      const numParticles = data.nodes.length;
-@@ -1694,17 +1708,7 @@ function createSizeBufferAndFillSizeStore(data, reglInstance, pointTextureSize,
+@@ -1694,17 +1733,7 @@ function createSizeBufferAndFillSizeStore(data, reglInstance, pointTextureSize,
              sizeStore[i] = nodeSize;
          }
      }
@@ -157,7 +208,7 @@ index 5c19eed..a1a06cd 100644
  }
  
  var updatePositionFrag = "#ifdef GL_ES\nprecision highp float;\n#define GLSLIFY 1\n#endif\nuniform sampler2D position;uniform sampler2D velocity;uniform float friction;uniform float spaceSize;varying vec2 index;void main(){vec4 pointPosition=texture2D(position,index);vec4 pointVelocity=texture2D(velocity,index);pointVelocity.rg*=friction;pointPosition.rg+=pointVelocity.rg;pointPosition.r=clamp(pointPosition.r,0.0,spaceSize);pointPosition.g=clamp(pointPosition.g,0.0,spaceSize);gl_FragColor=pointPosition;}"; // eslint-disable-line
-@@ -2018,18 +2022,18 @@ class Points extends CoreModule {
+@@ -2018,18 +2047,18 @@ class Points extends CoreModule {
          const { reglInstance, config, store: { pointsTextureSize }, data } = this;
          if (!pointsTextureSize)
              return;
