@@ -1,0 +1,211 @@
+import type { AiToolDefinition } from "../../../shared/ai-protocol";
+
+import {
+  errorCodeForStatus,
+  parseJsonToolCall,
+  ProviderError,
+  type ChatInput,
+  type ChatOutput,
+  type Endpoint,
+  type Provider,
+} from "./types";
+
+/**
+ * Chat Completions over plain `fetch`, for OpenAI, Ollama and other servers
+ * that speak the same protocol. No SDK: local servers often allow only a
+ * short list of CORS request headers, and this frame holds the API key, so it
+ * should carry as little third-party code as possible.
+ */
+
+const joinUrl = (baseUrl: string, path: string) =>
+  `${baseUrl.replace(/\/+$/, "")}${path}`;
+
+function headers(endpoint: Endpoint): Record<string, string> {
+  return {
+    "Content-Type": "application/json",
+    ...(endpoint.apiKey ? { Authorization: `Bearer ${endpoint.apiKey}` } : {}),
+  };
+}
+
+async function request(
+  endpoint: Endpoint,
+  path: string,
+  init: { method: "GET" } | { method: "POST"; body: unknown }
+): Promise<unknown> {
+  let response: Response;
+  try {
+    response = await fetch(joinUrl(endpoint.baseUrl, path), {
+      method: init.method,
+      headers: headers(endpoint),
+      body: init.method === "POST" ? JSON.stringify(init.body) : undefined,
+      signal: endpoint.signal,
+      // Never follow a redirect: it could carry the key to another origin.
+      redirect: "error",
+      credentials: "omit",
+      referrerPolicy: "no-referrer",
+    });
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "AbortError") {
+      throw new ProviderError("cancelled", "Request cancelled");
+    }
+    throw new ProviderError(
+      "network",
+      "Could not reach the endpoint. Check the URL, that the server is running, and that it allows requests from this page (CORS)."
+    );
+  }
+
+  const raw = await response.text();
+  let body: unknown = null;
+  try {
+    body = raw ? JSON.parse(raw) : null;
+  } catch {
+    // Non-JSON bodies are reported through the status code below.
+  }
+
+  if (!response.ok) {
+    throw new ProviderError(
+      errorCodeForStatus(response.status),
+      readErrorMessage(body) ?? `The endpoint answered ${response.status}`
+    );
+  }
+  return body;
+}
+
+function readErrorMessage(body: unknown): string | null {
+  if (typeof body !== "object" || body === null) return null;
+  const error = (body as { error?: unknown }).error;
+  if (typeof error === "string") return error;
+  if (typeof error === "object" && error !== null) {
+    const message = (error as { message?: unknown }).message;
+    if (typeof message === "string") return message;
+  }
+  return null;
+}
+
+export function normalizeChatCompletion(
+  body: unknown,
+  toolNames: readonly string[],
+  fallbackModel: string
+): ChatOutput {
+  const record = (body ?? {}) as {
+    model?: unknown;
+    choices?: {
+      message?: {
+        content?: unknown;
+        refusal?: unknown;
+        tool_calls?: {
+          function?: { name?: unknown; arguments?: unknown };
+        }[];
+      };
+    }[];
+  };
+  const message = record.choices?.[0]?.message;
+  if (!message) {
+    throw new ProviderError("provider", "The endpoint returned no message");
+  }
+  if (typeof message.refusal === "string" && message.refusal) {
+    throw new ProviderError("refused", "The model declined this request");
+  }
+
+  const model = typeof record.model === "string" ? record.model : fallbackModel;
+  const text =
+    typeof message.content === "string" ? message.content.trim() : "";
+
+  const call = message.tool_calls?.[0]?.function;
+  if (call && typeof call.name === "string") {
+    let input: unknown = call.arguments ?? {};
+    if (typeof input === "string") {
+      try {
+        input = input.trim() ? JSON.parse(input) : {};
+      } catch {
+        throw new ProviderError(
+          "provider",
+          "The model returned tool arguments that are not valid JSON"
+        );
+      }
+    }
+    return { toolCall: { name: call.name, input }, text, model };
+  }
+
+  // Small local models often write the call into the reply text instead.
+  const written = parseJsonToolCall(text, toolNames);
+  if (written) return { toolCall: written, text: "", model };
+  return { toolCall: null, text, model };
+}
+
+/** Instructions for models that cannot use the tool-call channel at all. */
+export function jsonModeInstructions(tools: AiToolDefinition[]): string {
+  const catalog = tools.map((tool) => ({
+    tool: tool.name,
+    description: tool.description,
+    input: tool.inputSchema,
+  }));
+  return [
+    "You cannot call tools directly. To use one, reply with a single JSON object and nothing else:",
+    '{"tool": "<tool name>", "input": { ... }}',
+    "To ask the user a question instead, reply in plain text.",
+    "Available tools:",
+    JSON.stringify(catalog),
+  ].join("\n");
+}
+
+const toolsUnsupported = (error: unknown) =>
+  error instanceof ProviderError &&
+  error.code === "bad-request" &&
+  /tool/i.test(error.message);
+
+export const openAiCompatibleProvider: Provider = {
+  async chat(input: ChatInput): Promise<ChatOutput> {
+    const toolNames = input.tools.map((tool) => tool.name);
+    const messages = (system: string[]) => [
+      { role: "system", content: system.join("\n\n") },
+      ...input.messages,
+    ];
+
+    try {
+      const body = await request(input, "/chat/completions", {
+        method: "POST",
+        body: {
+          model: input.model,
+          messages: messages(input.system),
+          tools: input.tools.map((tool) => ({
+            type: "function",
+            function: {
+              name: tool.name,
+              description: tool.description,
+              parameters: tool.inputSchema,
+            },
+          })),
+          tool_choice: "auto",
+          stream: false,
+        },
+      });
+      return normalizeChatCompletion(body, toolNames, input.model);
+    } catch (error) {
+      if (!toolsUnsupported(error)) throw error;
+    }
+
+    const body = await request(input, "/chat/completions", {
+      method: "POST",
+      body: {
+        model: input.model,
+        messages: messages([
+          ...input.system,
+          jsonModeInstructions(input.tools),
+        ]),
+        stream: false,
+      },
+    });
+    return normalizeChatCompletion(body, toolNames, input.model);
+  },
+
+  async listModels(endpoint: Endpoint): Promise<string[]> {
+    const body = (await request(endpoint, "/models", { method: "GET" })) as {
+      data?: { id?: unknown }[];
+    } | null;
+    return (body?.data ?? [])
+      .map((model) => model.id)
+      .filter((id): id is string => typeof id === "string")
+      .sort();
+  },
+};

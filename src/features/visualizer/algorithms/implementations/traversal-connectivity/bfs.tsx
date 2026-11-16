@@ -13,6 +13,7 @@ import { bfsSliceSteps } from "~/features/visualizer/layer-slice";
 import type { BFSOutputData } from "~/igraph/algorithms/PathFinding/IgraphBFS";
 
 export const bfs = createGraphAlgorithm<BFSOutputData>({
+  id: "bfs",
   title: "Breadth-First Search",
   description:
     "Traverses the graph from a source by exploring all neighbors level by level. It continues until all nodes are visited.",

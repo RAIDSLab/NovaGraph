@@ -17,6 +17,7 @@ import { randomWalkSliceSteps } from "~/features/visualizer/layer-slice";
 import type { RandomWalkOutputData } from "~/igraph/algorithms/PathFinding/IgraphRandomWalk";
 
 export const randomWalk = createGraphAlgorithm<RandomWalkOutputData>({
+  id: "random-walk",
   title: "Random Walk",
   description:
     "Traverses the graph by randomly selecting a neighbor to visit next. It continues for the specified number of steps.",

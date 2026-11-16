@@ -98,6 +98,12 @@ ARG KUZU_TYPE=persistent
 ARG KUZU_MODE=async
 ARG KUZU_DB_PATH=
 ARG VITE_BENCHMARK_TIMING=false
+# AI assist is off unless both origins are given. They are baked into the two
+# bundles, so they must be the URLs the browser will use for each port.
+ARG APP_ORIGIN=
+ARG AI_FRAME_ORIGIN=
+ENV VITE_APP_ORIGIN=${APP_ORIGIN}
+ENV VITE_AI_FRAME_ORIGIN=${AI_FRAME_ORIGIN}
 # Set as environment variables for Vite build process
 ENV VITE_KUZU_TYPE=${KUZU_TYPE}
 ENV VITE_KUZU_MODE=${KUZU_MODE}
@@ -132,7 +138,14 @@ ENV NODE_ENV=production
 # - KUZU_DB_PATH / VITE_KUZU_DB_PATH: optional database path for persistent mode
 # - VITE_BENCHMARK_TIMING: set at image build time for production (default: "false")
 # Note: VITE_ prefixed variables are for client-side access in Vite
-COPY scripts/spa-server.mjs ./scripts/spa-server.mjs
+COPY scripts/spa-server.mjs scripts/security-headers.mjs ./scripts/
 COPY --from=build /src/build/client ./build/client
-EXPOSE 3000
+# The AI frame is served on its own port (its own origin) by the same process.
+COPY --from=build /src/build/ai-frame ./build/ai-frame
+# Must match the origins the image was built with; used for response headers.
+ARG APP_ORIGIN=
+ARG AI_FRAME_ORIGIN=
+ENV APP_ORIGIN=${APP_ORIGIN}
+ENV AI_FRAME_ORIGIN=${AI_FRAME_ORIGIN}
+EXPOSE 3000 3001
 CMD ["npm", "run", "start"]

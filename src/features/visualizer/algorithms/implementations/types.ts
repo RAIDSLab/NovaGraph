@@ -43,6 +43,12 @@ type BivariantHandler<T> = {
 
 // Type-erased base algorithm for generic lists
 export interface BaseGraphAlgorithm<TResult = BaseGraphAlgorithmResult> {
+  /**
+   * Stable kebab-case identifier, unique across all algorithms. Unlike `title`
+   * it never changes with wording, so it is safe to refer to from outside the
+   * UI (AI assist tool names, evaluation sets).
+   */
+  id: string;
   title: string;
   description: string;
   inputs: InputType[];
@@ -65,6 +71,7 @@ export interface GraphAlgorithm<TData = unknown>
 
 // Helper function for better type inference
 export function createGraphAlgorithm<TData>(config: {
+  id: string;
   title: string;
   description: string;
   inputs: InputType[];

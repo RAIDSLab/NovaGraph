@@ -29,6 +29,7 @@ const CodeOutputDrawer = observer(({ className }: { className?: string }) => {
     setActiveResponse,
     databaseDrawerStateMap,
     controller,
+    codeDraftRevision,
   } = useStore();
   const { outputDrawerOpen, setOutputDrawerOpen } = useVisualizerUi();
   const { code, activeAlgorithm, activeResponse } =
@@ -98,6 +99,14 @@ const CodeOutputDrawer = observer(({ className }: { className?: string }) => {
       setTabValue(showCodeTab ? "code" : "output");
     }
   }, [activeResponse, activeAlgorithm, showCodeTab, setOutputDrawerOpen]);
+
+  // A draft placed in the editor from outside (AI assist): show the editor.
+  // Declared after the effect above so it wins when both run in one commit.
+  useEffect(() => {
+    if (codeDraftRevision === 0 || !showCodeTab) return;
+    setOutputDrawerOpen(true);
+    setTabValue("code");
+  }, [codeDraftRevision, showCodeTab, setOutputDrawerOpen]);
 
   const onQuery = (result: ExecuteQueryResult) => {
     const visualizationResult = convertQueryToVisualizationResult(result);

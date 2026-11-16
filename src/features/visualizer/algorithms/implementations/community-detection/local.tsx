@@ -8,6 +8,7 @@ import type { LocalClusteringCoefficientOutputData } from "~/igraph/algorithms/C
 
 export const localClusteringCoefficient =
   createGraphAlgorithm<LocalClusteringCoefficientOutputData>({
+    id: "local-clustering-coefficient",
     title: "Local Clustering Coefficient",
     description:
       "Measures the number of triangles that pass through a node. Any nodes with a clustering coefficient of 0 are not part of any triangles.",

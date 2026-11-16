@@ -9,6 +9,7 @@ import type { EulerianPathOutputData } from "~/igraph/algorithms/Misc/IgraphEule
 import { eulerianPathSliceSteps } from "~/features/visualizer/layer-slice";
 
 export const eulerianPath = createGraphAlgorithm<EulerianPathOutputData>({
+  id: "eulerian-path",
   title: "Eulerian Path",
   description: "Finds a path that visits every edge exactly once.",
   inputs: [],

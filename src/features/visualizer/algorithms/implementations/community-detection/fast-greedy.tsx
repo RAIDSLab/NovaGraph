@@ -14,6 +14,7 @@ import {
 } from "~/components/ui/collapsible";
 
 export const fastGreedy = createGraphAlgorithm<FastGreedyOutputData>({
+  id: "fast-greedy",
   title: "Fast Greedy Algorithm",
   description: "Builds communities by greedily optimizing modularity.",
   inputs: [],

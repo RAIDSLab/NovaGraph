@@ -9,6 +9,7 @@ import type { EigenvectorCentralityOutputData } from "~/igraph/algorithms/Centra
 
 export const eigenvectorCentrality =
   createGraphAlgorithm<EigenvectorCentralityOutputData>({
+    id: "eigenvector-centrality",
     title: "Eigenvector Centrality",
     description: "Measures the influence of a node in a network.",
     inputs: [],

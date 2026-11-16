@@ -16,6 +16,7 @@ import { dijkstraAToAllSliceSteps } from "~/features/visualizer/layer-slice";
 import type { DijkstraAToAllOutputData } from "~/igraph/algorithms/PathFinding/IgraphDijkstraAtoAll";
 
 export const dijkstraAToAll = createGraphAlgorithm<DijkstraAToAllOutputData>({
+  id: "dijkstra-a-all",
   title: "Dijkstra (A to All)",
   description: "Finds the shortest path from one node to all other nodes",
   inputs: [

@@ -9,6 +9,7 @@ import type { StrengthCentralityOutputData } from "~/igraph/algorithms/Centralit
 
 export const nodeStrengthCentrality =
   createGraphAlgorithm<StrengthCentralityOutputData>({
+    id: "node-strength",
     title: "Node Strength",
     description:
       "Measures the sum of the weights of the edges connected to a node.",

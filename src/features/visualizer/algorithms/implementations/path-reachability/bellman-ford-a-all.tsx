@@ -16,6 +16,7 @@ import { bellmanFordAToAllSliceSteps } from "~/features/visualizer/layer-slice";
 
 export const bellmanFordAToAll =
   createGraphAlgorithm<BellmanFordAToAllOutputData>({
+    id: "bellman-ford-a-all",
     title: "Bellman-Ford (A to All)",
     description:
       "Finds the shortest path from one node to all other nodes, even with negative weights",

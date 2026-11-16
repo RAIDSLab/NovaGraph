@@ -10,6 +10,7 @@ import { bellmanFordAToBSliceSteps } from "~/features/visualizer/layer-slice";
 import type { BellmanFordAToBOutputData } from "~/igraph/algorithms/PathFinding/IgraphBellmanFordAtoB";
 
 export const bellmanFordAToB = createGraphAlgorithm<BellmanFordAToBOutputData>({
+  id: "bellman-ford-a-b",
   title: "Bellman-Ford (A to B)",
   description:
     "Finds the shortest path from one node to another, even with negative weights",

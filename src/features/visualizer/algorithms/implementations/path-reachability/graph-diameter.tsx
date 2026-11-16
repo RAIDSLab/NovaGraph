@@ -9,6 +9,7 @@ import type { GraphDiameterOutputData } from "~/igraph/algorithms/Misc/IgraphDia
 import { graphDiameterSliceSteps } from "~/features/visualizer/layer-slice";
 
 export const graphDiameter = createGraphAlgorithm<GraphDiameterOutputData>({
+  id: "graph-diameter",
   title: "Graph Diameter",
   description: "Calculates the longest shortest path between any two nodes.",
   inputs: [],

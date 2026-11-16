@@ -15,6 +15,7 @@ import {
 } from "~/components/ui/collapsible";
 
 export const scc = createGraphAlgorithm<SCCOutputData>({
+  id: "scc",
   title: "Strongly Connected (SCC)",
   description: "Finds the strongly connected components in a graph.",
   inputs: [],

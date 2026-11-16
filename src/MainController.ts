@@ -45,6 +45,10 @@ export type MainControllerDb = {
   deleteNode: (node: GraphNode) => Promise<unknown>;
   executeQuery: (query: string) => Promise<unknown>;
   executeCliQuery: (query: string) => Promise<unknown>;
+  /** Checks one statement with EXPLAIN; it is planned but never executed. */
+  explainCliQuery: (
+    query: string
+  ) => Promise<{ ok: true } | { ok: false; error: string }>;
   getColumnTypes: (query: string) => Promise<unknown>;
   snapshotGraphState: () => Promise<GraphSnapshotState & { directed: boolean }>;
   createEdgeSchema: (
@@ -209,6 +213,7 @@ class MainController {
       deleteNode: this._deleteNode.bind(this),
       executeQuery: this._executeQuery.bind(this),
       executeCliQuery: this._executeCliQuery.bind(this),
+      explainCliQuery: this._explainCliQuery.bind(this),
       getColumnTypes: this._getColumnTypes.bind(this),
       snapshotGraphState: this._snapshotGraphState.bind(this),
       createEdgeSchema: this._createEdgeSchema.bind(this),
@@ -396,6 +401,15 @@ class MainController {
       ...result,
       directed: this._getGraphDirection(),
     };
+  }
+
+  private async _explainCliQuery(query: string) {
+    if (!this._currentDatabasePersistent) {
+      throw new Error(
+        "Query checking is not supported for in-memory (non-persistent) graphs."
+      );
+    }
+    return kuzuController.explainCliQuery(query);
   }
 
   private async _getColumnTypes(query: string) {

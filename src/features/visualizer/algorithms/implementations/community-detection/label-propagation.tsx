@@ -15,6 +15,7 @@ import {
 
 export const labelPropagation =
   createGraphAlgorithm<LabelPropagationOutputData>({
+    id: "label-propagation",
     title: "Label Propagation",
     description:
       "Assigns nodes to communities based on their labels. Results may vary between runs due to the randomness of the algorithm.",

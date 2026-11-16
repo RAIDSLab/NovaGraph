@@ -9,6 +9,7 @@ import type { HarmonicCentralityOutputData } from "~/igraph/algorithms/Centralit
 
 export const harmonicCentrality =
   createGraphAlgorithm<HarmonicCentralityOutputData>({
+    id: "harmonic-centrality",
     title: "Harmonic Centrality",
     description:
       "Measures the average harmonic mean of the shortest paths between a node to all other nodes.",

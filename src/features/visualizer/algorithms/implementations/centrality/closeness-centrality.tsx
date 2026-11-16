@@ -9,6 +9,7 @@ import type { ClosenessCentralityOutputData } from "~/igraph/algorithms/Centrali
 
 export const closenessCentrality =
   createGraphAlgorithm<ClosenessCentralityOutputData>({
+    id: "closeness-centrality",
     title: "Closeness Centrality",
     description:
       "Measures the average shortest path between a node and all other nodes.",

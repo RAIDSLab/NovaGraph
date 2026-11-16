@@ -7,6 +7,7 @@ import { createNumberInput } from "~/features/visualizer/inputs";
 import type { KCoreOutputData } from "~/igraph/algorithms/Community/IgraphKCore";
 
 export const kCore = createGraphAlgorithm<KCoreOutputData>({
+  id: "k-core",
   title: "K-Core Decomposition",
   description:
     "Finds groups of nodes where each has at least k neighbors within the group.",

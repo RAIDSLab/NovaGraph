@@ -10,6 +10,7 @@ import { createNumberInput } from "~/features/visualizer/inputs";
 
 export const missingEdgePrediction =
   createGraphAlgorithm<MissingEdgePredictionOutputData>({
+    id: "missing-edge-prediction",
     title: "Missing Edge Prediction",
     description:
       "Fits a Hierarchical Random Graph (HRG) model to the graph and predicts missing edges based on the model.",

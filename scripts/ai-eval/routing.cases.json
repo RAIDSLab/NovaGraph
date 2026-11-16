@@ -1,0 +1,160 @@
+[
+  {
+    "q": "Which nodes are the most important in this graph?",
+    "accept": ["page-rank"]
+  },
+  {
+    "q": "Rank people by influence",
+    "accept": ["page-rank", "eigenvector-centrality"]
+  },
+  {
+    "q": "Run PageRank with a damping factor of 0.9",
+    "accept": ["page-rank"],
+    "params": { "damping_factor": 0.9 }
+  },
+  { "q": "Run PageRank", "accept": ["page-rank"], "params": {} },
+  {
+    "q": "Who acts as a bridge between groups?",
+    "accept": ["betweenness-centrality"]
+  },
+  {
+    "q": "Which nodes lie on the most shortest paths?",
+    "accept": ["betweenness-centrality"]
+  },
+  { "q": "Who has the most connections?", "accept": ["degree-centrality"] },
+  {
+    "q": "Which node is closest to everyone else on average?",
+    "accept": ["closeness-centrality", "harmonic-centrality"]
+  },
+  {
+    "q": "Compute eigenvector centrality",
+    "accept": ["eigenvector-centrality"]
+  },
+  {
+    "q": "Harmonic centrality for all nodes",
+    "accept": ["harmonic-centrality"]
+  },
+  {
+    "q": "Which nodes have the highest total edge weight?",
+    "accept": ["node-strength"]
+  },
+  { "q": "Find communities in this graph", "accept": ["louvain", "leiden"] },
+  {
+    "q": "Detect clusters using Leiden with resolution 1.5",
+    "accept": ["leiden"],
+    "params": { "resolution": 1.5 }
+  },
+  {
+    "q": "Run Louvain with resolution 0.5",
+    "accept": ["louvain"],
+    "params": { "resolution": 0.5 }
+  },
+  {
+    "q": "Group nodes with label propagation",
+    "accept": ["label-propagation"]
+  },
+  { "q": "Use the fast greedy modularity method", "accept": ["fast-greedy"] },
+  {
+    "q": "Find the 3-core of the graph",
+    "accept": ["k-core"],
+    "params": { "k": 3 }
+  },
+  {
+    "q": "How clustered is each node's neighbourhood?",
+    "accept": ["local-clustering-coefficient"]
+  },
+  { "q": "How many triangles are there?", "accept": ["triangle-count"] },
+  {
+    "q": "What is the shortest path from Alice to Bob?",
+    "accept": ["dijkstra-a-b"],
+    "params": { "start_node": "Alice", "end_node": "Bob" }
+  },
+  {
+    "q": "Shortest route from Sydney to Perth",
+    "accept": ["dijkstra-a-b"],
+    "params": { "start_node": "Sydney", "end_node": "Perth" }
+  },
+  {
+    "q": "Shortest paths from Alice to every other node",
+    "accept": ["dijkstra-a-all"],
+    "params": { "start_node": "Alice" }
+  },
+  {
+    "q": "Find the shortest path from Carol to Dave. Some edge weights are negative.",
+    "accept": ["bellman-ford-a-b"],
+    "params": { "start_node": "Carol", "end_node": "Dave" }
+  },
+  {
+    "q": "Distances from Eve to all nodes, allowing negative weights",
+    "accept": ["bellman-ford-a-all"],
+    "params": { "start_node": "Eve" }
+  },
+  {
+    "q": "Give me the 5 best alternative routes from Sydney to Perth",
+    "accept": ["yen"],
+    "params": { "start_node": "Sydney", "end_node": "Perth", "k_path": 5 }
+  },
+  { "q": "Find the minimum spanning tree", "accept": ["mst"] },
+  { "q": "What is the diameter of the graph?", "accept": ["graph-diameter"] },
+  {
+    "q": "Is there a walk that uses every edge exactly once?",
+    "accept": ["eulerian-path", "eulerian-circuit"]
+  },
+  { "q": "Find an Eulerian circuit", "accept": ["eulerian-circuit"] },
+  {
+    "q": "Do a breadth-first search starting at Alice",
+    "accept": ["bfs"],
+    "params": { "start_node": "Alice" }
+  },
+  {
+    "q": "Explore the graph depth-first from Bob",
+    "accept": ["dfs"],
+    "params": { "start_node": "Bob" }
+  },
+  {
+    "q": "What can be reached from Grace?",
+    "accept": ["bfs", "dfs"],
+    "params": { "start_node": "Grace" }
+  },
+  {
+    "q": "Take a random walk of 20 steps from Alice",
+    "accept": ["random-walk"],
+    "params": { "start_node": "Alice", "num_of_steps": 20 }
+  },
+  {
+    "q": "Are Alice and Bob directly connected?",
+    "accept": ["check-adjacency"],
+    "params": { "start_node": "Alice", "end_node": "Bob" }
+  },
+  { "q": "Find the strongly connected components", "accept": ["scc"] },
+  { "q": "Is the graph in one piece or several?", "accept": ["wcc", "scc"] },
+  { "q": "Give me a topological ordering", "accept": ["topological-sort"] },
+  {
+    "q": "How similar are Alice, Bob and Carol by their neighbours?",
+    "accept": ["jaccard"],
+    "params": { "nodes": ["Alice", "Bob", "Carol"] }
+  },
+  {
+    "q": "Which edges are probably missing from this graph?",
+    "accept": ["missing-edge-prediction"]
+  },
+  {
+    "q": "Predict missing links using 1000 samples",
+    "accept": ["missing-edge-prediction"],
+    "params": { "sample_size": 1000 }
+  },
+  { "q": "找出图里最重要的节点", "accept": ["page-rank"] },
+  {
+    "q": "从 Alice 到 Bob 的最短路径是什么？",
+    "accept": ["dijkstra-a-b"],
+    "params": { "start_node": "Alice", "end_node": "Bob" }
+  },
+  { "q": "把图分成几个社区", "accept": ["louvain", "leiden"] },
+  {
+    "q": "Find the shortest path",
+    "accept": ["dijkstra-a-b"],
+    "params": {},
+    "orQuestion": true
+  },
+  { "q": "What's the weather like today?", "accept": [] }
+]

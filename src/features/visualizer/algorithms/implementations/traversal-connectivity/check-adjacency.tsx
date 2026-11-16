@@ -7,6 +7,7 @@ import type { VerticesAreAdjacentOutputData } from "~/igraph/algorithms/Misc/Igr
 
 export const checkAdjacency =
   createGraphAlgorithm<VerticesAreAdjacentOutputData>({
+    id: "check-adjacency",
     title: "Check Adjacency",
     description: "Checks to see if two nodes are connected by a single edge.",
     inputs: [

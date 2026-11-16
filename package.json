@@ -3,17 +3,21 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "react-router build",
+    "build": "react-router build && npm run build:ai-frame && node scripts/write-headers.mjs",
+    "build:ai-frame": "vite build --config ai-frame/vite.config.ts",
     "dev": "react-router dev --host",
+    "dev:ai-frame": "vite --config ai-frame/vite.config.ts",
     "start": "node ./scripts/spa-server.mjs",
     "typecheck": "react-router typegen && tsc",
     "test": "vitest run",
     "test:watch": "vitest",
+    "eval:ai": "vitest run --config scripts/ai-eval/vitest.config.ts",
     "lint": "eslint . --ext .ts,.tsx",
     "lint:fix": "eslint . --ext .ts,.tsx --fix",
     "postinstall": "patch-package"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "1.8.0",
     "@codemirror/commands": "^6.11.0",
     "@codemirror/language": "^6.12.4",
     "@codemirror/state": "^6.7.1",

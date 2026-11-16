@@ -17,6 +17,7 @@ import {
 } from "./algorithm-list";
 
 import { Input } from "~/components/form/input";
+import { AiPromptBox } from "~/features/ai-assist";
 import { Separator } from "~/components/ui/separator";
 import {
   Sidebar,
@@ -100,6 +101,8 @@ function AlgorithmSidebarContent({
         disabled={!open}
         inert={!open}
       />
+      {/* Natural-language entry point; renders nothing when AI assist is off */}
+      <AiPromptBox disabled={!open} />
       {/* Algorithm List */}
       {!!searchText ? (
         <FilteredAlgorithmList

@@ -14,6 +14,7 @@ import type { MinimalSpanningTreeOutputData } from "~/igraph/algorithms/PathFind
 import { mstSliceSteps } from "~/features/visualizer/layer-slice";
 
 export const mst = createGraphAlgorithm<MinimalSpanningTreeOutputData>({
+  id: "mst",
   title: "Minimum Spanning Tree",
   description:
     "Finds the subset of edges that connects all nodes in the graph with the minimum possible total edge weight.",

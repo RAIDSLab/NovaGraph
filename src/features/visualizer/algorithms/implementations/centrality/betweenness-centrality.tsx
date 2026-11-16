@@ -9,6 +9,7 @@ import type { BetweennessCentralityOutputData } from "~/igraph/algorithms/Centra
 
 export const betweennessCentrality =
   createGraphAlgorithm<BetweennessCentralityOutputData>({
+    id: "betweenness-centrality",
     title: "Betweenness Centrality",
     description:
       "Count how often a node lies on shortest paths between others.",

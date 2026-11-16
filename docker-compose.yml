@@ -33,8 +33,13 @@ services:
         - KUZU_TYPE=${KUZU_TYPE:-persistent}
         - KUZU_MODE=${KUZU_MODE:-async}
         - KUZU_DB_PATH=${KUZU_DB_PATH:-}
+        # AI assist (optional): set both to enable it, for example
+        # APP_ORIGIN=http://localhost:3000 AI_FRAME_ORIGIN=http://localhost:3001
+        - APP_ORIGIN=${APP_ORIGIN:-}
+        - AI_FRAME_ORIGIN=${AI_FRAME_ORIGIN:-}
     ports:
       - "3000:3000"
+      - "3001:3001"
     environment:
       - NODE_ENV=production
     command: npm run start

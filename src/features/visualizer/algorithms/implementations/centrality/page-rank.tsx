@@ -9,6 +9,7 @@ import type { PageRankOutputData } from "~/igraph/algorithms/Centrality/IgraphPa
 import { createNumberInput } from "~/features/visualizer/inputs";
 
 export const pageRank = createGraphAlgorithm<PageRankOutputData>({
+  id: "page-rank",
   title: "Page Rank",
   description: "Rank nodes by the importance of incoming connections.",
   inputs: [

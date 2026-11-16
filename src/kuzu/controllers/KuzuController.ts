@@ -231,6 +231,39 @@ class KuzuController {
   }
 
   /**
+   * Plan a single query with `EXPLAIN` without running it, to check that it
+   * parses and binds against the current schema. Applies the same undirected
+   * rewrite as `executeCliQuery`. The caller must pass exactly one statement:
+   * anything after a `;` would be executed for real.
+   */
+  async explainCliQuery(
+    query: string
+  ): Promise<{ ok: true } | { ok: false; error: string }> {
+    if (!this._service) {
+      throw new Error("Kuzu service not initialized");
+    }
+    const metadata = this.getCurrentDatabaseMetadata();
+    const isDirected = metadata?.isDirected ?? true;
+    const transformed = transformCliQueryForUndirected(query, isDirected);
+    try {
+      const result = await this._service.executeQuery(`EXPLAIN ${transformed}`, {
+        graphRefresh: "none",
+      });
+      if (result?.success) return { ok: true };
+      const message = result?.failedQueries?.[0]?.message;
+      return {
+        ok: false,
+        error: typeof message === "string" ? message : "The query is not valid",
+      };
+    } catch (error) {
+      return {
+        ok: false,
+        error: error instanceof Error ? error.message : String(error),
+      };
+    }
+  }
+
+  /**
    * Get column types from a query result
    *
    * @param query - The Cypher query to execute.

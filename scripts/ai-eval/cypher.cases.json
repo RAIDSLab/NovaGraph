@@ -1,0 +1,131 @@
+[
+  {
+    "q": "How many people are there?",
+    "gold": "MATCH (p:Person) RETURN count(*) AS n"
+  },
+  {
+    "q": "List every city with its population, largest first.",
+    "gold": "MATCH (c:City) RETURN c.name, c.population ORDER BY c.population DESC",
+    "ordered": true
+  },
+  {
+    "q": "Which companies are in the AI industry?",
+    "gold": "MATCH (c:Company) WHERE c.industry = 'AI' RETURN c.name"
+  },
+  {
+    "q": "Who works at Atlas Labs? Return their names.",
+    "gold": "MATCH (p:Person)-[:WORKS_AT]->(c:Company {name: 'Atlas Labs'}) RETURN p.name"
+  },
+  {
+    "q": "How many people work at each company?",
+    "gold": "MATCH (p:Person)-[:WORKS_AT]->(c:Company) RETURN c.name, count(p) AS n"
+  },
+  {
+    "q": "What is the average age of all people?",
+    "gold": "MATCH (p:Person) RETURN avg(p.age) AS a"
+  },
+  {
+    "q": "What is the name of the oldest person?",
+    "gold": "MATCH (p:Person) RETURN p.name ORDER BY p.age DESC LIMIT 1"
+  },
+  {
+    "q": "List the names of people older than 50.",
+    "gold": "MATCH (p:Person) WHERE p.age > 50 RETURN p.name"
+  },
+  {
+    "q": "List the names of people aged 30 to 40 inclusive.",
+    "gold": "MATCH (p:Person) WHERE p.age >= 30 AND p.age <= 40 RETURN p.name"
+  },
+  {
+    "q": "How many people live in Sydney?",
+    "gold": "MATCH (p:Person)-[:LIVES_IN]->(c:City {name: 'Sydney'}) RETURN count(p) AS n"
+  },
+  {
+    "q": "Which people live outside Australia? Return their names.",
+    "gold": "MATCH (p:Person)-[:LIVES_IN]->(c:City) WHERE c.country <> 'Australia' RETURN p.name"
+  },
+  {
+    "q": "Who has the Python skill? Return their names.",
+    "gold": "MATCH (p:Person)-[:HAS_SKILL]->(s:Skill {name: 'Python'}) RETURN p.name"
+  },
+  {
+    "q": "How many skills does Alice have?",
+    "gold": "MATCH (p:Person {name: 'Alice'})-[:HAS_SKILL]->(s:Skill) RETURN count(s) AS n"
+  },
+  {
+    "q": "Which skills are in the Data category?",
+    "gold": "MATCH (s:Skill) WHERE s.category = 'Data' RETURN s.name"
+  },
+  {
+    "q": "Which people are connected to Alice by a KNOWS relationship in either direction? Return their names once each.",
+    "gold": "MATCH (a:Person {name: 'Alice'})-[:KNOWS]-(b:Person) RETURN DISTINCT b.name"
+  },
+  {
+    "q": "How many people have the role Manager?",
+    "gold": "MATCH (p:Person) WHERE p.role = 'Manager' RETURN count(*) AS n"
+  },
+  {
+    "q": "Count the people in each role.",
+    "gold": "MATCH (p:Person) RETURN p.role, count(*) AS n"
+  },
+  {
+    "q": "Which roles have more than 10 people? Return the role and the count.",
+    "gold": "MATCH (p:Person) WITH p.role AS role, count(*) AS n WHERE n > 10 RETURN role, n"
+  },
+  {
+    "q": "List the names of people whose name starts with the letter A.",
+    "gold": "MATCH (p:Person) WHERE p.name STARTS WITH 'A' RETURN p.name"
+  },
+  {
+    "q": "Which companies were founded after 2010?",
+    "gold": "MATCH (c:Company) WHERE c.founded > 2010 RETURN c.name"
+  },
+  {
+    "q": "Which company was founded earliest? Return its name.",
+    "gold": "MATCH (c:Company) RETURN c.name ORDER BY c.founded ASC LIMIT 1"
+  },
+  {
+    "q": "Which cities have at least one company located in them? Return each city name once.",
+    "gold": "MATCH (c:Company)-[:LOCATED_IN]->(city:City) RETURN DISTINCT city.name"
+  },
+  {
+    "q": "How many people work for companies located in Sydney?",
+    "gold": "MATCH (p:Person)-[:WORKS_AT]->(:Company)-[:LOCATED_IN]->(c:City {name: 'Sydney'}) RETURN count(DISTINCT p) AS n"
+  },
+  {
+    "q": "Which people live in a different city from the one their company is located in? Return their names.",
+    "gold": "MATCH (p:Person)-[:WORKS_AT]->(:Company)-[:LOCATED_IN]->(w:City), (p)-[:LIVES_IN]->(l:City) WHERE w.name <> l.name RETURN p.name"
+  },
+  {
+    "q": "What is the smallest number of ROAD hops between Sydney and Perth, ignoring direction? Return just the number.",
+    "gold": "MATCH p = (a:City {name: 'Sydney'})-[:ROAD* SHORTEST 1..10]-(b:City {name: 'Perth'}) RETURN length(p) AS hops"
+  },
+  {
+    "q": "What is the lowest total ROAD weight of a route between Sydney and Perth, ignoring direction? Return just the number.",
+    "gold": "MATCH p = (a:City {name: 'Sydney'})-[e:ROAD* WSHORTEST(weight) 1..10]-(b:City {name: 'Perth'}) RETURN cost(e) AS total"
+  },
+  {
+    "q": "Which cities are directly connected to Sydney by a ROAD in either direction?",
+    "gold": "MATCH (a:City {name: 'Sydney'})-[:ROAD]-(b:City) RETURN DISTINCT b.name"
+  },
+  {
+    "q": "Which person has the most KNOWS relationships, counting both directions? Return the name.",
+    "gold": "MATCH (p:Person)-[:KNOWS]-(q:Person) WITH p.name AS name, count(q) AS n ORDER BY n DESC LIMIT 1 RETURN name"
+  },
+  {
+    "q": "What is the total population of the cities in Australia?",
+    "gold": "MATCH (c:City) WHERE c.country = 'Australia' RETURN sum(c.population) AS total"
+  },
+  {
+    "q": "Which people have both the Python and the SQL skill? Return their names.",
+    "gold": "MATCH (p:Person)-[:HAS_SKILL]->(:Skill {name: 'Python'}), (p)-[:HAS_SKILL]->(:Skill {name: 'SQL'}) RETURN p.name"
+  },
+  {
+    "q": "How many KNOWS relationships have a weight greater than 5?",
+    "gold": "MATCH (:Person)-[k:KNOWS]->(:Person) WHERE k.weight > 5 RETURN count(k) AS n"
+  },
+  {
+    "q": "How many distinct skills do the people working at Atlas Labs have between them?",
+    "gold": "MATCH (:Company {name: 'Atlas Labs'})<-[:WORKS_AT]-(p:Person)-[:HAS_SKILL]->(s:Skill) RETURN count(DISTINCT s) AS n"
+  }
+]

@@ -15,6 +15,7 @@ import {
 } from "~/components/ui/collapsible";
 
 export const louvain = createGraphAlgorithm<LouvainOutputData>({
+  id: "louvain",
   title: "Louvain Algorithm",
   description:
     "Finds communities by maximizing modularity in a hierarchical way. Resolution determines the size of the communities, with higher values resulting in smaller communities.",

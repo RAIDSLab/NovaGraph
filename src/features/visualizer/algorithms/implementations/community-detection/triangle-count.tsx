@@ -14,6 +14,7 @@ import {
 import type { TriangleCountOutputData } from "~/igraph/algorithms/Community/IgraphTriangles";
 
 export const triangleCount = createGraphAlgorithm<TriangleCountOutputData>({
+  id: "triangle-count",
   title: "Triangle Count",
   description:
     "Counts the number of triangles (groups of 3 connected nodes) in a graph.",

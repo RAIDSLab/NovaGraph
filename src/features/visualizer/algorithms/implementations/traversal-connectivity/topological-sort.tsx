@@ -9,6 +9,7 @@ import { topologicalSortSliceSteps } from "~/features/visualizer/layer-slice";
 import type { TopologicalSortOutputData } from "~/igraph/algorithms/Misc/IgraphTopologicalSort";
 
 export const topologicalSort = createGraphAlgorithm<TopologicalSortOutputData>({
+  id: "topological-sort",
   title: "Topological Sort",
   description:
     "Orders nodes in a directed acyclic graph (DAG) such that all edges go from earlier to later nodes",

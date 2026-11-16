@@ -10,6 +10,7 @@ import { dijkstraAToBSliceSteps } from "~/features/visualizer/layer-slice";
 import type { DijkstraAToBOutputData } from "~/igraph/algorithms/PathFinding/IgraphDijkstraAtoB";
 
 export const dijkstraAToB = createGraphAlgorithm<DijkstraAToBOutputData>({
+  id: "dijkstra-a-b",
   title: "Dijkstra (A to B)",
   description: "Finds the shortest path from one node to another",
   inputs: [

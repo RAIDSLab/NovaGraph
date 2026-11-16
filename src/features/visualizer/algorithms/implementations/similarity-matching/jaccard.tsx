@@ -14,6 +14,7 @@ import type { JaccardSimilarityOutputData } from "~/igraph/algorithms/Misc/Igrap
 
 export const jaccardSimilarity =
   createGraphAlgorithm<JaccardSimilarityOutputData>({
+    id: "jaccard",
     title: "Jaccard Similarity",
     description:
       "Measures the similarity between two sets of nodes. Enter 2 to 32 nodes to compare.",

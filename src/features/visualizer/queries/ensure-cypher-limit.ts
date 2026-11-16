@@ -1,8 +1,8 @@
 import { CYPHER_DEFAULT_LIMIT } from "../result-caps";
 
-type StatementRange = { start: number; end: number };
+export type StatementRange = { start: number; end: number };
 
-function splitStatementRanges(code: string): StatementRange[] {
+export function splitStatementRanges(code: string): StatementRange[] {
   const ranges: StatementRange[] = [];
   let start = 0;
   let i = 0;
@@ -55,7 +55,7 @@ function splitStatementRanges(code: string): StatementRange[] {
 }
 
 /** Comments and string literals removed so keyword checks stay at the Cypher level. */
-function maskStringsAndComments(statement: string): string {
+export function maskStringsAndComments(statement: string): string {
   let out = "";
   let i = 0;
   while (i < statement.length) {

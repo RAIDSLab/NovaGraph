@@ -15,6 +15,7 @@ import {
 } from "~/components/ui/collapsible";
 
 export const wcc = createGraphAlgorithm<WCCOutputData>({
+  id: "wcc",
   title: "Weakly Connected (WCC)",
   description: "Finds the weakly connected components in a graph.",
   inputs: [],

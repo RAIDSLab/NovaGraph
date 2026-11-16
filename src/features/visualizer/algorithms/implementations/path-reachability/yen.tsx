@@ -28,6 +28,7 @@ type YenOutputData = {
 };
 
 export const yen = createGraphAlgorithm<YenOutputData>({
+  id: "yen",
   title: "Yen's K Shortest Paths",
   description: "Finds the K shortest paths from one node to another",
   inputs: [

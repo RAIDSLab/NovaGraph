@@ -15,6 +15,7 @@ import {
 } from "~/components/ui/collapsible";
 
 export const leiden = createGraphAlgorithm<LeidenOutputData>({
+  id: "leiden",
   title: "Leiden Algorithm",
   description:
     "Improved Louvain algorithm that ensures more stable and well-connected communities.",

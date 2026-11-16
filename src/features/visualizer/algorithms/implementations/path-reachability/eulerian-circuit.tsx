@@ -9,6 +9,7 @@ import type { EulerianCircuitOutputData } from "~/igraph/algorithms/Misc/IgraphE
 import { eulerianCircuitSliceSteps } from "~/features/visualizer/layer-slice";
 
 export const eulerianCircuit = createGraphAlgorithm<EulerianCircuitOutputData>({
+  id: "eulerian-circuit",
   title: "Eulerian Circuit",
   description:
     "Finds a path that visits every edge exactly once and returns to the starting node.",

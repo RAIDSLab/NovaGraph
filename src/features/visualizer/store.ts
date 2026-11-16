@@ -141,6 +141,8 @@ export default class VisualizerStore {
       setAutoPauseOnSimulationEnd: action,
       resetGraphRenderSettings: action,
       setCode: action,
+      codeDraftRevision: observable,
+      applyCodeDraft: action,
       setActiveAlgorithm: action,
       setActiveResponse: action,
       commitAlgorithmRun: action,
@@ -593,6 +595,18 @@ export default class VisualizerStore {
   setCode = (code: string) => {
     if (this.database == null) return;
     this.databaseDrawerStateMap[this.database.name].code = code;
+  };
+
+  /** Bumped by `applyCodeDraft` so the drawer can bring the editor forward. */
+  codeDraftRevision = 0;
+
+  /**
+   * Put a query written outside the editor (AI assist) into it and ask the
+   * drawer to show it. The query is not run.
+   */
+  applyCodeDraft = (code: string) => {
+    this.setCode(code);
+    this.codeDraftRevision += 1;
   };
 
   setActiveAlgorithm = (activeAlgorithm: BaseGraphAlgorithm | null) => {

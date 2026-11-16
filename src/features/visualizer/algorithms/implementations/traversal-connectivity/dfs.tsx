@@ -13,6 +13,7 @@ import { dfsSliceSteps } from "~/features/visualizer/layer-slice";
 import type { DFSOutputData } from "~/igraph/algorithms/PathFinding/IgraphDFS";
 
 export const dfs = createGraphAlgorithm<DFSOutputData>({
+  id: "dfs",
   title: "Depth-First Search",
   description:
     "Traverses the graph from a source by exploring as far as possible along one branch before backtracking. It continues until all nodes are visited.",

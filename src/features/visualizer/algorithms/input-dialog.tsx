@@ -2,7 +2,10 @@ import { cloneElement, useMemo, useState } from "react";
 import { toast } from "sonner";
 
 import type { GraphNode } from "../types";
-import InputComponent, { createEmptyInputResults } from "../inputs";
+import InputComponent, {
+  createEmptyInputResults,
+  type InputType,
+} from "../inputs";
 import type VisualizerStore from "../store";
 import { useStore } from "../hooks/use-store";
 
@@ -70,6 +73,30 @@ const waitForRenderDone = (runId: string): Promise<void> =>
     window.addEventListener(ALGORITHM_RENDER_DONE_EVENT, onRenderDone);
   });
 
+/**
+ * Values proposed from outside the dialog (AI assist). The dialog opens by
+ * itself with them filled in and has no trigger button; nothing runs until
+ * the user submits.
+ */
+export type InputDialogPrefill = {
+  values: Record<string, unknown>;
+  /** Shown above the inputs: what was left out and why. */
+  notes?: string[];
+  onClose: () => void;
+};
+
+/** Proposed values replace the inputs' defaults, so each input validates them as its own. */
+function withPrefilledDefaults(
+  inputs: InputType[],
+  values: Record<string, unknown>
+): InputType[] {
+  return inputs.map((input) =>
+    input.key in values
+      ? ({ ...input, defaultValue: values[input.key] } as InputType)
+      : input
+  );
+}
+
 export default function InputDialog({
   controller,
   algorithm,
@@ -77,6 +104,7 @@ export default function InputDialog({
   setActiveAlgorithm: _setActiveAlgorithm,
   setActiveResponse: _setActiveResponse,
   separator = false,
+  prefill,
   className,
   ...props
 }: React.ComponentProps<"button"> & {
@@ -86,16 +114,29 @@ export default function InputDialog({
   setActiveAlgorithm: (a: BaseGraphAlgorithm | null) => void;
   setActiveResponse: (a: unknown) => void;
   separator?: boolean;
+  prefill?: InputDialogPrefill;
 }) {
   // Hooks
   const { startLoading, stopLoading } = useLoading();
   const { commitAlgorithmRun } = useStore();
 
   // States
-  const [open, setOpen] = useState(false);
-  const [inputResults, setInputResults] = useState(
-    createEmptyInputResults(algorithm.inputs)
+  const inputs = useMemo(
+    () =>
+      prefill
+        ? withPrefilledDefaults(algorithm.inputs, prefill.values)
+        : algorithm.inputs,
+    [algorithm, prefill]
   );
+  const [open, setOpenState] = useState(!!prefill);
+  const [inputResults, setInputResults] = useState(() =>
+    createEmptyInputResults(inputs)
+  );
+
+  const setOpen = (next: boolean) => {
+    setOpenState(next);
+    if (!next) prefill?.onClose();
+  };
 
   // Memoised values
   const isReadyToSubmit = useMemo(
@@ -214,8 +255,9 @@ export default function InputDialog({
     </SidebarMenuButton>
   );
 
-  // Return just the button if we don't need inputs from users
-  if (algorithm.inputs.length <= 0) {
+  // Return just the button if we don't need inputs from users. A proposed
+  // run still gets a dialog, so the user confirms before anything executes.
+  if (algorithm.inputs.length <= 0 && !prefill) {
     return cloneElement(menuButton, {
       onClick: handleSubmit,
     });
@@ -223,16 +265,23 @@ export default function InputDialog({
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger asChild>{menuButton}</DialogTrigger>
+      {!prefill && <DialogTrigger asChild>{menuButton}</DialogTrigger>}
       {/* Title + Description */}
       <DialogContent>
         <DialogHeader>
           <DialogTitle>{algorithm.title}</DialogTitle>
           <DialogDescription>{algorithm.description}</DialogDescription>
         </DialogHeader>
+        {!!prefill?.notes?.length && (
+          <ul className="list-disc space-y-1 pl-5 text-sm text-typography-secondary">
+            {prefill.notes.map((note, index) => (
+              <li key={index}>{note}</li>
+            ))}
+          </ul>
+        )}
         {/* Inputs */}
         <div className="space-y-3 mt-2">
-          {algorithm.inputs.map((input, index) => (
+          {inputs.map((input, index) => (
             <InputComponent
               key={index}
               input={input}

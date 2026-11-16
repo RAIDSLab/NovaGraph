@@ -9,6 +9,7 @@ import type { DegreeCentralityOutputData } from "~/igraph/algorithms/Centrality/
 
 export const degreeCentrality =
   createGraphAlgorithm<DegreeCentralityOutputData>({
+    id: "degree-centrality",
     title: "Degree Centrality",
     description: "Measures the number of edges connected to a node.",
     inputs: [],
