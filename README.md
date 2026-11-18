@@ -79,8 +79,12 @@ The script asks for a Kuzu mode, then a service and action:
 
 - **Service:** `novagraph-dev` (development) or `novagraph-prod` (production)
 - **Action:** `run`, `build`, or `rebuild`
+- **Benchmark timing:** off or on
+- **AI assist:** off (default) or on
 
 Development is served at `http://localhost:5173`. Production is served at `http://localhost:3000`.
+
+With AI assist on, the AI settings page is served on its own port, `http://localhost:5174` (development) or `http://localhost:3001` (production), and both origins are built into the bundles. To serve under other host names, set `APP_ORIGIN` and `AI_FRAME_ORIGIN` before running the script. Switching AI assist on or off for production needs `build` or `rebuild`, not `run`. See [ai-frame/README.md](ai-frame/README.md).
 
 ### Manual Docker build
 
@@ -114,12 +118,41 @@ docker build -t novagraph-prod --target=production \
 docker run -it -p 3000:3000 novagraph-prod
 ```
 
+With AI assist, pass both origins at build time and publish the second port:
+
+```bash
+docker build -t novagraph-prod --target=production \
+  --build-arg APP_ORIGIN=http://localhost:3000 \
+  --build-arg AI_FRAME_ORIGIN=http://localhost:3001 .
+
+docker run -it -p 3000:3000 -p 3001:3001 novagraph-prod
+```
+
 ### Local development (without Docker)
 
 ```bash
 npm install
 npm run dev
 ```
+
+### AI assist tests
+
+| Command | Coverage |
+| --- | --- |
+| `npm test -- dev/ai-assist` | Model response parsing, algorithm parameters, Cypher guards and repairs, conversation context, result sharing, provider adapters, and iframe protocol. |
+| `npm run test:ai:e2e` | Chromium checks the two-origin production build with a mock model and real Kuzu and igraph. It covers key isolation, step-by-step plans, confirmation before execution, Cypher repair, result sharing, and the zero-row repair flow. |
+| `npm run eval:ai` | Checks the fixtures and reference Cypher queries on the demo graph. Set `AI_EVAL_PROVIDER` and `AI_EVAL_MODEL` to score a real model on routing, query results, and acceptable plan step sequences. |
+| `npm run eval:ai:compare` | Runs the same 11 questions in both workspace modes plus the 35-query persistent suite and five dependent workflows on `qwen3.5-4b-128k-accurate:latest` and `qwen3.5-9b-32k-accurate:latest` through Ollama. |
+
+The comparison uses the seeded demo graph and a fresh conversation per question. In both modes it scores the algorithm ID and the exact dialog settings separately. A query for an algorithm task fails the preference check. Four data questions require a visible `cannot_do` response in memory and matching Kuzu result rows in persistent mode. A request to edit graph data requires `cannot_do` in both modes. A missed expectation fails the paired test; the runner still evaluates the second model. The 35-query suite is scored separately, overlaps the paired set, and retains its 70% pass threshold.
+
+Set `AI_EVAL_BASE_URL` to your reachable Ollama endpoint including `/v1` (default `http://localhost:11434/v1`). The comparison saves model reports under `dev/ai-eval/results/workspace-*/`. To display a completed comparison again, pass its JSON files to `npm run eval:ai:compare --`.
+
+Install the E2E browser once with `npx playwright install --only-shell chromium` (add
+`--with-deps` on a fresh Linux machine). The browser suite starts local
+servers on ports 47573 and 47574 (override the first with `AI_E2E_PORT`) and
+intercepts requests to a mock endpoint on 47575. Its build goes into
+`.ai-e2e/build`. It requires no API key or running model.
 
 ### Kuzu configuration
 

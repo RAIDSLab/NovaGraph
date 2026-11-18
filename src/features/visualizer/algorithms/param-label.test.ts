@@ -104,3 +104,40 @@ describe("baselineButtonLabel", () => {
     ).toBe("Louvain Algorithm (Resolution=1)");
   });
 });
+
+describe("buildParamLabel with node inputs", () => {
+  const start: InputType = {
+    type: "algorithm-select",
+    id: "s",
+    key: "start_node",
+    displayName: "Start Node",
+    source: "nodes",
+  };
+  const many: InputType = {
+    type: "algorithm-select",
+    id: "m",
+    key: "nodes",
+    displayName: "Nodes",
+    source: "nodes",
+    multiple: true,
+  };
+  const names: Record<string, string> = { "0_14": "Grin", "0_3": "Jet" };
+  const nodeName = (id: string) => names[id];
+
+  test("shows node names instead of internal ids", () => {
+    expect(buildParamLabel([start], ["0_14"], nodeName)).toBe(
+      "Start Node=Grin"
+    );
+    expect(buildParamLabel([many], [["0_14", "0_3"]], nodeName)).toBe(
+      "Nodes=Grin/Jet"
+    );
+  });
+
+  test("falls back to the id when a node is unknown or no lookup is given", () => {
+    expect(buildParamLabel([start], ["0_99"], nodeName)).toBe(
+      "Start Node=0_99"
+    );
+    expect(buildParamLabel([start], ["0_14"])).toBe("Start Node=0_14");
+  });
+});
+

@@ -19,6 +19,9 @@ export const labelPropagation =
     title: "Label Propagation",
     description:
       "Assigns nodes to communities based on their labels. Results may vary between runs due to the randomness of the algorithm.",
+    ai: {
+      questions: ["Rough communities quickly on a large graph"],
+    },
     inputs: [],
     wasmFunction: async (igraphController, _) => {
       return await igraphController.labelPropagation();

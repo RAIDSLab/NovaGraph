@@ -12,6 +12,12 @@ export const degreeCentrality =
     id: "degree-centrality",
     title: "Degree Centrality",
     description: "Measures the number of edges connected to a node.",
+    ai: {
+      questions: [
+        "Who is the best-connected node?",
+        "Rank nodes by their number of edges",
+      ],
+    },
     inputs: [],
     wasmFunction: async (igraphController, _) => {
       return await igraphController.degreeCentrality();

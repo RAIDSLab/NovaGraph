@@ -17,6 +17,12 @@ export const bfs = createGraphAlgorithm<BFSOutputData>({
   title: "Breadth-First Search",
   description:
     "Traverses the graph from a source by exploring all neighbors level by level. It continues until all nodes are visited.",
+  ai: {
+    questions: [
+      "Which nodes can be reached from a start node, and how many hops away?",
+      "Explore outward from one node, layer by layer",
+    ],
+  },
   inputs: [
     createAlgorithmSelectInput({
       id: "bfs-start-node",

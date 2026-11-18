@@ -18,6 +18,12 @@ export const triangleCount = createGraphAlgorithm<TriangleCountOutputData>({
   title: "Triangle Count",
   description:
     "Counts the number of triangles (groups of 3 connected nodes) in a graph.",
+  ai: {
+    questions: [
+      "Count the closed triads in the graph",
+      "Which nodes sit in many triangles?",
+    ],
+  },
   inputs: [],
   wasmFunction: async (igraphController, _) => {
     return await igraphController.triangles();

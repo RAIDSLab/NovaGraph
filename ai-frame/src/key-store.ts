@@ -25,7 +25,7 @@ export const PROVIDERS: Record<
   anthropic: {
     label: "Anthropic",
     baseUrl: "https://api.anthropic.com",
-    defaultModel: "claude-opus-5-5",
+    defaultModel: "",
     needsKey: true,
     fixedUrl: true,
   },
@@ -66,6 +66,39 @@ export function originOf(baseUrl: string): string | null {
     return url.origin;
   } catch {
     return null;
+  }
+}
+
+/**
+ * The URL the adapter should use. Trailing slashes are dropped. Ollama's
+ * OpenAI-compatible API lives under `/v1`, and people naturally type just the
+ * server address (`http://localhost:11434`), so for Ollama a bare address or
+ * the native `/api` path is turned into `/v1`.
+ */
+export function normalizeEndpoint(
+  provider: AiProviderKind,
+  baseUrl: string
+): string {
+  const trimmed = baseUrl.trim();
+  let url: URL;
+  try {
+    url = new URL(trimmed);
+  } catch {
+    return trimmed;
+  }
+  let path = url.pathname.replace(/\/+$/, "");
+  if (provider === "ollama" && (path === "" || path === "/api")) path = "/v1";
+  return `${url.origin}${path}`;
+}
+
+/** Server root for Ollama's native API (`/api/tags`, `/api/show`). */
+export function ollamaRoot(baseUrl: string): string {
+  try {
+    const url = new URL(baseUrl.trim());
+    const path = url.pathname.replace(/\/+$/, "").replace(/\/(v1|api)$/, "");
+    return `${url.origin}${path}`;
+  } catch {
+    return baseUrl.trim().replace(/\/+$/, "");
   }
 }
 
@@ -146,7 +179,7 @@ export class KeyStore {
     return {
       baseUrl: defaults.fixedUrl
         ? defaults.baseUrl
-        : saved?.baseUrl || defaults.baseUrl,
+        : normalizeEndpoint(provider, saved?.baseUrl || defaults.baseUrl),
       model: saved?.model || defaults.defaultModel,
     };
   }
@@ -180,7 +213,7 @@ export class KeyStore {
     const defaults = PROVIDERS[provider];
     const baseUrl = defaults.fixedUrl
       ? defaults.baseUrl
-      : settings.baseUrl.trim();
+      : normalizeEndpoint(provider, settings.baseUrl);
     const origin = originOf(baseUrl);
     if (!origin) throw new Error("Invalid endpoint URL");
 

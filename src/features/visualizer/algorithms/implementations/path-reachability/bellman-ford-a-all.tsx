@@ -20,6 +20,12 @@ export const bellmanFordAToAll =
     title: "Bellman-Ford (A to All)",
     description:
       "Finds the shortest path from one node to all other nodes, even with negative weights",
+    ai: {
+      questions: [
+        "Distances from one node to all others when some edge weights are negative",
+      ],
+      requires: { weighted: true },
+    },
     inputs: [
       createAlgorithmSelectInput({
         id: "bellman-ford-a-to-all-start-node",

@@ -41,6 +41,22 @@ type BivariantHandler<T> = {
   bivarianceHack(props: T): ReactNode;
 }["bivarianceHack"];
 
+/**
+ * What the AI assist is told about an algorithm beyond its description:
+ * questions it answers, worded as users ask them, and what the graph must
+ * have for the result to mean anything.
+ */
+export type AlgorithmAiHints = {
+  /** 1 to 4 short questions, most typical first (compact prompts keep 2). */
+  questions: string[];
+  requires?: {
+    /** Only meaningful on a directed graph. */
+    directed?: boolean;
+    /** Only meaningful with a numeric `weight` on the edges. */
+    weighted?: boolean;
+  };
+};
+
 // Type-erased base algorithm for generic lists
 export interface BaseGraphAlgorithm<TResult = BaseGraphAlgorithmResult> {
   /**
@@ -60,6 +76,7 @@ export interface BaseGraphAlgorithm<TResult = BaseGraphAlgorithmResult> {
   buildSliceSteps?: BuildSliceStepsFn<any>;
   /** Present only on algorithms whose results support run-to-run comparison. */
   compare?: CompareDescriptor;
+  ai?: AlgorithmAiHints;
 }
 
 /** TData describes the format/structure of the output in addition from
@@ -83,6 +100,7 @@ export function createGraphAlgorithm<TData>(config: {
   output: (props: GraphAlgorithmResult<TData>) => ReactNode;
   buildSliceSteps?: BuildSliceStepsFn<TData>;
   compare?: CompareDescriptor;
+  ai?: AlgorithmAiHints;
 }): GraphAlgorithm<TData> {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const algorithmWasmFn = async (controller: IgraphController, args: any[]) => {

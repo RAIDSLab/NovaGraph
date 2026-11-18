@@ -31,6 +31,12 @@ export const yen = createGraphAlgorithm<YenOutputData>({
   id: "yen",
   title: "Yen's K Shortest Paths",
   description: "Finds the K shortest paths from one node to another",
+  ai: {
+    questions: [
+      "Top k alternative paths between two nodes",
+      "Backup routes besides the shortest one",
+    ],
+  },
   inputs: [
     createAlgorithmSelectInput({
       id: "yen-start-node",

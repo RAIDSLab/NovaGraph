@@ -12,6 +12,11 @@ export const eulerianPath = createGraphAlgorithm<EulerianPathOutputData>({
   id: "eulerian-path",
   title: "Eulerian Path",
   description: "Finds a path that visits every edge exactly once.",
+  ai: {
+    questions: [
+      "Can every edge be traversed exactly once without returning to the start?",
+    ],
+  },
   inputs: [],
   wasmFunction: async (igraphController, _) => {
     return await igraphController.eulerianPath();

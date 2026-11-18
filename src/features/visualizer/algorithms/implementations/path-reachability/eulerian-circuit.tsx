@@ -13,6 +13,11 @@ export const eulerianCircuit = createGraphAlgorithm<EulerianCircuitOutputData>({
   title: "Eulerian Circuit",
   description:
     "Finds a path that visits every edge exactly once and returns to the starting node.",
+  ai: {
+    questions: [
+      "A closed tour that traverses each edge once and ends where it began",
+    ],
+  },
   inputs: [],
   wasmFunction: async (igraphController, _) => {
     return await igraphController.eulerianCircuit();

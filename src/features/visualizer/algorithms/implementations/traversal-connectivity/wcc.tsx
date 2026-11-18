@@ -18,6 +18,12 @@ export const wcc = createGraphAlgorithm<WCCOutputData>({
   id: "wcc",
   title: "Weakly Connected (WCC)",
   description: "Finds the weakly connected components in a graph.",
+  ai: {
+    questions: [
+      "Is the graph connected, or split into separate islands?",
+      "Find the separate parts of the graph",
+    ],
+  },
   inputs: [],
   wasmFunction: async (igraphController, _) => {
     return await igraphController.weaklyConnectedComponents();

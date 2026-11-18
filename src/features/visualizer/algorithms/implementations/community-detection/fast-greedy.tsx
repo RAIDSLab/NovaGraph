@@ -17,6 +17,11 @@ export const fastGreedy = createGraphAlgorithm<FastGreedyOutputData>({
   id: "fast-greedy",
   title: "Fast Greedy Algorithm",
   description: "Builds communities by greedily optimizing modularity.",
+  ai: {
+    questions: [
+      "Detect communities by greedily merging groups to raise modularity",
+    ],
+  },
   inputs: [],
   wasmFunction: async (igraphController, _) => {
     return await igraphController.fastGreedyCommunities();

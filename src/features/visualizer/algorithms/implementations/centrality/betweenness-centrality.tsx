@@ -13,6 +13,13 @@ export const betweennessCentrality =
     title: "Betweenness Centrality",
     description:
       "Count how often a node lies on shortest paths between others.",
+    ai: {
+      questions: [
+        "Which nodes connect otherwise separate groups?",
+        "Who controls the flow between parts of the network?",
+        "Which nodes would cut the most routes if removed?",
+      ],
+    },
     inputs: [],
     wasmFunction: async (igraphController, _) => {
       return await igraphController.betweennessCentrality();

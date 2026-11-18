@@ -12,6 +12,12 @@ export const localClusteringCoefficient =
     title: "Local Clustering Coefficient",
     description:
       "Measures the number of triangles that pass through a node. Any nodes with a clustering coefficient of 0 are not part of any triangles.",
+    ai: {
+      questions: [
+        "Do each node's neighbours know one another?",
+        "How cliquish is each node's neighbourhood?",
+      ],
+    },
     inputs: [],
     wasmFunction: async (igraphController, _) => {
       return await igraphController.localClusteringCoefficient();

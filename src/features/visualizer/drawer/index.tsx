@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ChevronUp, ChevronDown } from "lucide-react";
+import { ChevronUp, ChevronDown, Sparkles } from "lucide-react";
 import { observer } from "mobx-react-lite";
 import { toast } from "sonner";
 
@@ -16,6 +16,12 @@ import OutputTabContent from "./output";
 import { cn } from "~/lib/utils";
 import { Button } from "~/components/ui/button";
 import { Tabs, TabsContent } from "~/components/ui/tabs";
+import { conversation, isAiAssistAvailable } from "~/features/ai-assist";
+import {
+  fixQuestion,
+  queryIssue,
+  type QueryIssue,
+} from "~/features/ai-assist/query-fix";
 
 const DEFAULT_DRAWER_HEIGHT_PX = 500;
 const MIN_DRAWER_HEIGHT_PX = 250;
@@ -31,7 +37,8 @@ const CodeOutputDrawer = observer(({ className }: { className?: string }) => {
     controller,
     codeDraftRevision,
   } = useStore();
-  const { outputDrawerOpen, setOutputDrawerOpen } = useVisualizerUi();
+  const { outputDrawerOpen, setOutputDrawerOpen, setAlgorithmSidebarOpen } =
+    useVisualizerUi();
   const { code, activeAlgorithm, activeResponse } =
     databaseDrawerStateMap[database!.name];
 
@@ -91,9 +98,7 @@ const CodeOutputDrawer = observer(({ className }: { className?: string }) => {
   useEffect(() => {
     if (!!activeResponse) {
       setOutputDrawerOpen(true);
-      setDrawerHeight((height) =>
-        Math.max(height, DEFAULT_DRAWER_HEIGHT_PX)
-      );
+      setDrawerHeight((height) => Math.max(height, DEFAULT_DRAWER_HEIGHT_PX));
       setTabValue("output");
     } else {
       setTabValue(showCodeTab ? "code" : "output");
@@ -108,9 +113,20 @@ const CodeOutputDrawer = observer(({ className }: { className?: string }) => {
     setTabValue("code");
   }, [codeDraftRevision, showCodeTab, setOutputDrawerOpen]);
 
+  // An error or an empty result from the last query run, offered to AI
+  // assist. Shown above both tabs: a run switches to Output.
+  const [issue, setIssue] = useState<QueryIssue | null>(null);
+  useEffect(() => {
+    if (issue && issue.query.trim() !== code.trim()) setIssue(null);
+  }, [code, issue]);
+  useEffect(() => {
+    if (activeAlgorithm) setIssue(null);
+  }, [activeAlgorithm]);
+
   const onQuery = (result: ExecuteQueryResult) => {
     const visualizationResult = convertQueryToVisualizationResult(result);
     setActiveResponse(visualizationResult);
+    setIssue(isAiAssistAvailable() ? queryIssue(code, result) : null);
   };
 
   const onSuccessQuery = (result: ExecuteQueryResult) => {
@@ -213,9 +229,36 @@ const CodeOutputDrawer = observer(({ className }: { className?: string }) => {
             defaultValue={showCodeTab ? "code" : "output"}
             className="flex h-[calc(var(--drawer-height)-48px)] min-h-0 overflow-hidden px-14 py-4"
           >
+            {issue && (
+              <div
+                role="status"
+                className="flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-md border border-border px-3 py-2 text-sm"
+              >
+                <span className="min-w-0 flex-1 text-typography-secondary">
+                  {issue.kind === "error"
+                    ? "The query failed."
+                    : "The query ran but returned no rows."}
+                </span>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="gap-1"
+                  onClick={() => {
+                    conversation.requestFix(fixQuestion(issue));
+                    setAlgorithmSidebarOpen(true);
+                  }}
+                >
+                  <Sparkles className="h-3.5 w-3.5" />
+                  Ask AI to fix
+                </Button>
+              </div>
+            )}
             {/* Content for Code - only shown when persistent (store in database) */}
             {showCodeTab && (
-              <TabsContent value="code" className="flex min-h-0 flex-col overflow-hidden">
+              <TabsContent
+                value="code"
+                className="flex min-h-0 flex-col overflow-hidden"
+              >
                 <CodeTabContent
                   code={code}
                   setCode={setCode}
@@ -228,7 +271,10 @@ const CodeOutputDrawer = observer(({ className }: { className?: string }) => {
               </TabsContent>
             )}
             {/* Content for Output */}
-              <TabsContent value="output" className="flex min-h-0 flex-1 flex-col overflow-hidden">
+            <TabsContent
+              value="output"
+              className="flex min-h-0 flex-1 flex-col overflow-hidden"
+            >
               <OutputTabContent
                 activeAlgorithm={activeAlgorithm}
                 activeResponse={activeResponse}

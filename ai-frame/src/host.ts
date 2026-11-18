@@ -1,5 +1,6 @@
 import {
   AI_FRAME_CONNECT,
+  AI_PROTOCOL_VERSION,
   type AiRequest,
   type AiResponse,
 } from "../../shared/ai-protocol";
@@ -17,6 +18,8 @@ export type FrameHostDeps = {
     kind: NonNullable<ReturnType<KeyStore["status"]>["provider"]>
   ) => Provider;
   post: (message: AiResponse) => void;
+  /** Clock for call latency; injectable for tests. */
+  now?: () => number;
   onTheme?: (theme: "light" | "dark") => void;
 };
 
@@ -32,6 +35,9 @@ export function portFromConnect(
   if (event.origin !== appOrigin) return null;
   const data = event.data as { type?: unknown } | null;
   if (!data || data.type !== AI_FRAME_CONNECT) return null;
+  if ((data as { version?: unknown }).version !== AI_PROTOCOL_VERSION) {
+    return null;
+  }
   return event.ports[0] ?? null;
 }
 
@@ -62,17 +68,30 @@ export function isValidChat(request: ChatRequest): boolean {
   );
 }
 
-export function createFrameHost(deps: FrameHostDeps) {
+export function createFrameHost(options: FrameHostDeps) {
+  const deps = { ...options, now: options.now ?? (() => performance.now()) };
   const running = new Map<string, AbortController>();
 
-  const postStatus = () =>
-    deps.post({ type: "status", status: deps.store.status() });
+  const postStatus = (saved = false) =>
+    deps.post({
+      type: "status",
+      status: deps.store.status(),
+      ...(saved ? { saved: true } : {}),
+    });
 
   async function chat(request: ChatRequest) {
     const fail = (
       code: Extract<AiResponse, { type: "error" }>["code"],
-      message: string
-    ) => deps.post({ type: "error", id: String(request.id), code, message });
+      message: string,
+      latencyMs?: number
+    ) =>
+      deps.post({
+        type: "error",
+        id: String(request.id),
+        code,
+        message,
+        ...(latencyMs === undefined ? {} : { latencyMs }),
+      });
 
     if (!isValidChat(request)) {
       return fail("bad-request", "Malformed request");
@@ -94,6 +113,7 @@ export function createFrameHost(deps: FrameHostDeps) {
 
     const abort = new AbortController();
     running.set(request.id, abort);
+    const started = deps.now();
     try {
       const output = await deps.providerFor(active.provider).chat({
         baseUrl: active.baseUrl,
@@ -104,15 +124,29 @@ export function createFrameHost(deps: FrameHostDeps) {
         messages: request.messages,
         signal: abort.signal,
       });
-      deps.post({ type: "result", id: request.id, ...output });
+      deps.post({
+        type: "result",
+        id: request.id,
+        toolCall: output.toolCall,
+        text: output.text,
+        reasoning: output.reasoning,
+        meta: {
+          model: output.model,
+          usage: output.usage,
+          stopReason: output.stopReason,
+          latencyMs: Math.round(deps.now() - started),
+          toolCallCount: output.toolCallCount,
+        },
+      });
     } catch (error) {
+      const latencyMs = Math.round(deps.now() - started);
       if (abort.signal.aborted) {
-        fail("cancelled", "Request cancelled");
+        fail("cancelled", "Request cancelled", latencyMs);
       } else if (error instanceof ProviderError) {
-        fail(error.code, error.message);
+        fail(error.code, error.message, latencyMs);
       } else {
         // Unknown errors may quote request details; do not forward them.
-        fail("provider", "Unexpected error while calling the model");
+        fail("provider", "Unexpected error while calling the model", latencyMs);
       }
     } finally {
       running.delete(request.id);

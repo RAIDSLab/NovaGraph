@@ -13,6 +13,12 @@ export const dijkstraAToB = createGraphAlgorithm<DijkstraAToBOutputData>({
   id: "dijkstra-a-b",
   title: "Dijkstra (A to B)",
   description: "Finds the shortest path from one node to another",
+  ai: {
+    questions: [
+      "How do I get from one named node to another?",
+      "Best route between two nodes",
+    ],
+  },
   inputs: [
     createAlgorithmSelectInput({
       id: "dijkstra-a-to-b-start-node",

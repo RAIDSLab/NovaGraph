@@ -1,5 +1,7 @@
 import type { AiToolDefinition } from "../../../../shared/ai-protocol";
 
+import { REASON_KEY, reasonSchema } from "./algorithm-tools";
+
 export const CYPHER_TOOL_NAME = "draft_cypher";
 
 export const cypherTool: AiToolDefinition = {
@@ -9,6 +11,7 @@ export const cypherTool: AiToolDefinition = {
   inputSchema: {
     type: "object",
     properties: {
+      [REASON_KEY]: reasonSchema,
       query: {
         type: "string",
         description:
@@ -19,7 +22,7 @@ export const cypherTool: AiToolDefinition = {
         description: "One sentence saying what the query returns",
       },
     },
-    required: ["query"],
+    required: [REASON_KEY, "query", "explanation"],
     additionalProperties: false,
   },
 };

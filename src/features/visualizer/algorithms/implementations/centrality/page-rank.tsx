@@ -12,6 +12,13 @@ export const pageRank = createGraphAlgorithm<PageRankOutputData>({
   id: "page-rank",
   title: "Page Rank",
   description: "Rank nodes by the importance of incoming connections.",
+  ai: {
+    questions: [
+      "Which nodes matter most overall?",
+      "Rank nodes by importance or influence",
+      "Who are the most influential people?",
+    ],
+  },
   inputs: [
     createNumberInput({
       id: "page-rank-damping",

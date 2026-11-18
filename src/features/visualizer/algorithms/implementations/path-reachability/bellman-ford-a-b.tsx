@@ -14,6 +14,12 @@ export const bellmanFordAToB = createGraphAlgorithm<BellmanFordAToBOutputData>({
   title: "Bellman-Ford (A to B)",
   description:
     "Finds the shortest path from one node to another, even with negative weights",
+  ai: {
+    questions: [
+      "Cheapest path between two nodes when some weights are negative",
+    ],
+    requires: { weighted: true },
+  },
   inputs: [
     createAlgorithmSelectInput({
       id: "bellman-ford-a-to-b-start-node",

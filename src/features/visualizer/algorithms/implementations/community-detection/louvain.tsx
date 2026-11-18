@@ -19,6 +19,13 @@ export const louvain = createGraphAlgorithm<LouvainOutputData>({
   title: "Louvain Algorithm",
   description:
     "Finds communities by maximizing modularity in a hierarchical way. Resolution determines the size of the communities, with higher values resulting in smaller communities.",
+  ai: {
+    questions: [
+      "Which groups or clusters does the graph split into?",
+      "Find tight-knit circles of nodes",
+      "Bigger or smaller communities via resolution",
+    ],
+  },
   inputs: [
     createNumberInput({
       id: "louvain-resolution",

@@ -19,6 +19,12 @@ export const leiden = createGraphAlgorithm<LeidenOutputData>({
   title: "Leiden Algorithm",
   description:
     "Improved Louvain algorithm that ensures more stable and well-connected communities.",
+  ai: {
+    questions: [
+      "Communities with no disconnected pieces inside them",
+      "A more reliable alternative to Louvain, with a resolution setting",
+    ],
+  },
   inputs: [
     createNumberInput({
       id: "leiden-resolution",

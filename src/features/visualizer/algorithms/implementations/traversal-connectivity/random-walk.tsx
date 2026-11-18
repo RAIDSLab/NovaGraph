@@ -21,6 +21,9 @@ export const randomWalk = createGraphAlgorithm<RandomWalkOutputData>({
   title: "Random Walk",
   description:
     "Traverses the graph by randomly selecting a neighbor to visit next. It continues for the specified number of steps.",
+  ai: {
+    questions: ["Simulate a random walker starting at a node"],
+  },
   inputs: [
     createAlgorithmSelectInput({
       id: "random-walk-start-node",

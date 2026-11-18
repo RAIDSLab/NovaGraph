@@ -1,15 +1,20 @@
 :root {
   color-scheme: light dark;
+  /* Matches the app's palette (globals.css), so the frame reads as part of it. */
   --bg: #ffffff;
-  --fg: #171717;
-  --muted: #5f6368;
-  --border: #d4d4d8;
-  --field: #fafafa;
-  --accent: #2563eb;
+  --fg: #0d0d15;
+  --muted: rgba(13, 13, 21, 0.62);
+  --border: rgba(13, 13, 21, 0.15);
+  --field: rgba(13, 13, 21, 0.03);
+  --hover: rgba(13, 13, 21, 0.05);
+  --accent: rgb(95, 95, 250);
+  --accent-low: rgba(95, 95, 250, 0.12);
   --accent-fg: #ffffff;
   --ok: #15803d;
+  --warn: #b45309;
   --error: #b91c1c;
   font-family:
+    "Inter",
     system-ui,
     -apple-system,
     "Segoe UI",
@@ -20,27 +25,33 @@
 }
 
 :root[data-theme="dark"] {
-  --bg: #171717;
+  --bg: #0d0d15;
   --fg: #f4f4f5;
-  --muted: #a1a1aa;
-  --border: #3f3f46;
-  --field: #262626;
-  --accent: #60a5fa;
-  --accent-fg: #0a0a0a;
+  --muted: rgba(255, 255, 255, 0.6);
+  --border: rgba(255, 255, 255, 0.15);
+  --field: rgba(255, 255, 255, 0.04);
+  --hover: rgba(255, 255, 255, 0.07);
+  --accent: rgb(115, 115, 255);
+  --accent-low: rgba(95, 95, 250, 0.2);
+  --accent-fg: #ffffff;
   --ok: #4ade80;
+  --warn: #fbbf24;
   --error: #f87171;
 }
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --bg: #171717;
+    --bg: #0d0d15;
     --fg: #f4f4f5;
-    --muted: #a1a1aa;
-    --border: #3f3f46;
-    --field: #262626;
-    --accent: #60a5fa;
-    --accent-fg: #0a0a0a;
+    --muted: rgba(255, 255, 255, 0.6);
+    --border: rgba(255, 255, 255, 0.15);
+    --field: rgba(255, 255, 255, 0.04);
+    --hover: rgba(255, 255, 255, 0.07);
+    --accent: rgb(115, 115, 255);
+    --accent-low: rgba(95, 95, 250, 0.2);
+    --accent-fg: #ffffff;
     --ok: #4ade80;
+    --warn: #fbbf24;
     --error: #f87171;
   }
 }
@@ -49,46 +60,141 @@
   box-sizing: border-box;
 }
 
+html,
+body,
+#root {
+  height: 100%;
+}
+
 body {
   margin: 0;
   background: var(--bg);
   color: var(--fg);
 }
 
-main {
-  max-width: 34rem;
-  margin: 0 auto;
-  padding: 1.25rem;
+/* The form fills the frame: fields scroll, the action bar stays put. */
+form {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
 }
 
-h1 {
-  margin: 0 0 0.5rem;
-  font-size: 1.15rem;
-  font-weight: 600;
+.body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: grid;
+  align-content: start;
+  gap: 1rem;
+  padding: 1.1rem 1.25rem 1.25rem;
 }
 
-.lead,
+.actions {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.75rem 1.25rem;
+  border-top: 1px solid var(--border);
+  background: var(--bg);
+}
+
 .hint,
-.note {
+.privacy {
   color: var(--muted);
 }
 
-.lead {
-  margin: 0 0 1rem;
-}
-
-form {
-  display: grid;
-  gap: 0.85rem;
+.privacy {
+  margin: 0;
+  font-size: 0.85rem;
 }
 
 .field {
   display: grid;
-  gap: 0.3rem;
+  gap: 0.35rem;
 }
 
-.field > span:first-child {
+.field > label,
+.label-row > label,
+legend {
   font-weight: 500;
+}
+
+.label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+/* Provider picker: four cards in a 2 × 2 grid. */
+.providers {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.providers legend {
+  margin-bottom: 0.35rem;
+  padding: 0;
+}
+
+.provider {
+  position: relative;
+  display: grid;
+  gap: 0.1rem;
+  padding: 0.55rem 0.7rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--field);
+  cursor: pointer;
+  transition:
+    border-color 0.15s,
+    background 0.15s;
+}
+
+.provider:hover {
+  background: var(--hover);
+}
+
+/* The radio is invisible but covers the whole card, so the card is the click target. */
+.provider input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.provider .title {
+  font-weight: 500;
+}
+
+.provider .sub {
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+.provider:has(input:checked) {
+  border-color: var(--accent);
+  background: var(--accent-low);
+}
+
+.provider:has(input:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+p.hint {
+  margin: 0;
+}
+
+.hint.warn {
+  color: var(--warn);
 }
 
 input[type="text"],
@@ -104,13 +210,18 @@ select {
   font: inherit;
 }
 
+input::placeholder {
+  color: var(--muted);
+}
+
 input[readonly] {
   color: var(--muted);
 }
 
 input:focus-visible,
 select:focus-visible,
-button:focus-visible {
+button:focus-visible,
+summary:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
@@ -126,10 +237,44 @@ button:focus-visible {
   display: flex;
   align-items: flex-start;
   gap: 0.5rem;
+  color: var(--muted);
+  font-size: 0.9rem;
+  cursor: pointer;
+}
+
+.check input {
+  margin: 0.2rem 0 0;
+  accent-color: var(--accent);
+}
+
+/* Folded sections: setup instructions, Ollama's optional key. */
+details {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+summary {
+  padding: 0.5rem 0.7rem;
+  color: var(--muted);
+  cursor: pointer;
+  border-radius: 8px;
+}
+
+summary:hover {
+  color: var(--fg);
+}
+
+details[open] > summary {
+  color: var(--fg);
+}
+
+details > :not(summary) {
+  margin: 0 0.7rem 0.7rem;
 }
 
 .note p {
   margin: 0 0 0.4rem;
+  color: var(--muted);
 }
 
 .note code {
@@ -140,31 +285,41 @@ button:focus-visible {
   border-radius: 6px;
   background: var(--field);
   color: var(--fg);
+  font-size: 0.85rem;
   overflow-wrap: anywhere;
   user-select: all;
 }
 
-.actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 0.5rem;
-}
-
 button {
-  padding: 0.5rem 0.9rem;
+  padding: 0.5rem 1.1rem;
   border: 1px solid var(--accent);
   border-radius: 6px;
   background: var(--accent);
   color: var(--accent-fg);
   font: inherit;
-  font-weight: 500;
+  font-weight: 600;
   cursor: pointer;
+}
+
+button:hover:not(:disabled) {
+  filter: brightness(1.08);
 }
 
 button.secondary {
   border-color: var(--border);
   background: transparent;
   color: var(--fg);
+  font-weight: 500;
+}
+
+button.secondary:hover:not(:disabled) {
+  background: var(--hover);
+  filter: none;
+}
+
+button.small {
+  padding: 0.2rem 0.6rem;
+  font-size: 0.85rem;
 }
 
 button.link {
@@ -181,8 +336,11 @@ button:disabled {
 }
 
 .message {
-  min-height: 1.4em;
+  flex: 1;
+  min-width: 0;
   margin: 0;
+  color: var(--muted);
+  font-size: 0.9rem;
 }
 
 .message[data-kind="ok"] {
@@ -195,4 +353,66 @@ button:disabled {
 
 [hidden] {
   display: none !important;
+}
+
+.models {
+  display: grid;
+  gap: 0.4rem;
+  max-height: 16rem;
+  overflow-y: auto;
+}
+
+.models:empty {
+  display: none;
+}
+
+.model {
+  display: grid;
+  gap: 0.15rem;
+  width: 100%;
+  padding: 0.5rem 0.7rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--field);
+  color: var(--fg);
+  font-weight: 400;
+  text-align: left;
+}
+
+.model:hover:not(:disabled) {
+  background: var(--hover);
+  filter: none;
+}
+
+.model.selected {
+  border-color: var(--accent);
+  background: var(--accent-low);
+}
+
+.model .name {
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.model .hint {
+  font-size: 0.85rem;
+}
+
+.badge {
+  flex-shrink: 0;
+  padding: 0 0.45rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: 0.75rem;
+}
+
+.badge.ok {
+  border-color: var(--ok);
+  color: var(--ok);
+}
+
+.badge.warn {
+  border-color: var(--warn);
+  color: var(--warn);
 }

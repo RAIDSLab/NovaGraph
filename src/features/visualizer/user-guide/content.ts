@@ -1,3 +1,5 @@
+import { isAiAssistAvailable } from "~/features/ai-assist/config";
+
 export const TOUR_SEEN_KEY = "novagraph.user-guide.tour-seen";
 
 export type GuideAction =
@@ -16,6 +18,7 @@ export type GuideSectionId =
   | "canvas"
   | "algorithms"
   | "query"
+  | "ai"
   | "export";
 
 export type GuideSection = {
@@ -27,7 +30,7 @@ export type GuideSection = {
   cta?: { label: string; action: GuideAction };
 };
 
-export const GUIDE_SECTIONS: GuideSection[] = [
+const ALL_GUIDE_SECTIONS: GuideSection[] = [
   {
     id: "start",
     title: "Getting Started",
@@ -134,6 +137,29 @@ export const GUIDE_SECTIONS: GuideSection[] = [
     clip: "query",
   },
   {
+    id: "ai",
+    title: "AI assist",
+    keywords: [
+      "ai",
+      "assistant",
+      "natural language",
+      "llm",
+      "model",
+      "api key",
+      "ollama",
+      "anthropic",
+      "openai",
+    ],
+    body: [
+      "Open the AI tab at the top of the left sidebar and describe what you want. AI assist picks an algorithm and opens its dialog, or drafts a read-only query for the Code tab on persistent workspaces. Each answer says why it was chosen.",
+      "Nothing runs until you submit the dialog or press Run Query. Anything still missing, such as a start node, is marked in the dialog. If AI assist needs more from you, answer with one of the offered choices or by searching for a node.",
+      "Follow-up questions are understood in context: the last few turns are sent along. Every answer stays in the conversation, so you can reopen a proposal, see the steps taken and the model's reasoning, or retry.",
+      'With "Share results with the model" on, AI assist can explain the result on screen and suggest next analyses: click Explain, or ask about it. A summary of that result (top entries, node names, numbers) is sent with your question. Sharing is on by default for a model on this computer and off for remote models.',
+      "You choose the model in AI assist settings: Anthropic, OpenAI, Ollama on this computer, or another OpenAI-compatible endpoint. Your key stays in this browser and is sent only to that endpoint. Your questions and the graph's table and property names are sent to the model; results only when you share them.",
+    ],
+    cta: { label: "Open algorithm sidebar", action: "open-algorithms" },
+  },
+  {
     id: "export",
     title: "Export",
     keywords: ["json", "yaml", "download", "results", "save"],
@@ -146,6 +172,11 @@ export const GUIDE_SECTIONS: GuideSection[] = [
     clip: "export",
   },
 ];
+
+/** The AI assist section is listed only in builds where the feature exists. */
+export const GUIDE_SECTIONS: GuideSection[] = ALL_GUIDE_SECTIONS.filter(
+  (section) => section.id !== "ai" || isAiAssistAvailable()
+);
 
 export type TourPlacement = "right" | "left" | "bottom";
 

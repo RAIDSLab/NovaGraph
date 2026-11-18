@@ -3,6 +3,7 @@ import type {
   AiErrorCode,
   AiToolCall,
   AiToolDefinition,
+  AiUsage,
 } from "../../../shared/ai-protocol";
 
 export type Endpoint = {
@@ -21,8 +22,59 @@ export type ChatInput = Endpoint & {
 export type ChatOutput = {
   toolCall: AiToolCall | null;
   text: string;
+  reasoning: string | null;
   model: string;
+  usage: AiUsage | null;
+  stopReason: string | null;
+  toolCallCount: number;
 };
+
+/** Reasoning can be long; the app only shows it on request. */
+export const MAX_REASONING_CHARS = 8000;
+
+export function clipReasoning(text: string | null | undefined): string | null {
+  const trimmed = text?.trim();
+  if (!trimmed) return null;
+  return trimmed.length > MAX_REASONING_CHARS
+    ? `${trimmed.slice(0, MAX_REASONING_CHARS)}…`
+    : trimmed;
+}
+
+const count = (value: unknown): number | null =>
+  typeof value === "number" && Number.isFinite(value) && value >= 0
+    ? value
+    : null;
+
+/**
+ * Anthropic reports uncached input separately from cache reads and writes;
+ * the total prompt is their sum.
+ */
+export function anthropicUsage(usage: unknown): AiUsage | null {
+  if (typeof usage !== "object" || usage === null) return null;
+  const u = usage as Record<string, unknown>;
+  const input = count(u.input_tokens);
+  const read = count(u.cache_read_input_tokens);
+  const write = count(u.cache_creation_input_tokens);
+  return {
+    inputTokens: input === null ? null : input + (read ?? 0) + (write ?? 0),
+    outputTokens: count(u.output_tokens),
+    cacheReadTokens: read,
+    cacheWriteTokens: write,
+  };
+}
+
+/** OpenAI-style `usage`: `prompt_tokens` already includes cached tokens. */
+export function chatCompletionUsage(usage: unknown): AiUsage | null {
+  if (typeof usage !== "object" || usage === null) return null;
+  const u = usage as Record<string, unknown>;
+  const details = (u.prompt_tokens_details ?? {}) as Record<string, unknown>;
+  return {
+    inputTokens: count(u.prompt_tokens),
+    outputTokens: count(u.completion_tokens),
+    cacheReadTokens: count(details.cached_tokens),
+    cacheWriteTokens: null,
+  };
+}
 
 export interface Provider {
   chat(input: ChatInput): Promise<ChatOutput>;

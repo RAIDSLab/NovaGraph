@@ -34,7 +34,12 @@ if (!appOrigin) {
     onTheme: setTheme,
   });
 
-  mountSettings(root, { store, providerFor, onChange: host.postStatus });
+  mountSettings(root, {
+    store,
+    providerFor,
+    onChange: () => host.postStatus(),
+    onSaved: () => host.postStatus(true),
+  });
 
   window.addEventListener("message", (event) => {
     const next = portFromConnect(event, appOrigin);

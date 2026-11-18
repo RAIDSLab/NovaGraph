@@ -13,6 +13,12 @@ export const harmonicCentrality =
     title: "Harmonic Centrality",
     description:
       "Measures the average harmonic mean of the shortest paths between a node to all other nodes.",
+    ai: {
+      questions: [
+        "Closeness that still works when the graph is split into pieces",
+        "Which nodes are near most others, counting unreachable ones as far away?",
+      ],
+    },
     inputs: [],
     wasmFunction: async (igraphController, _) => {
       return await igraphController.harmonicCentrality();

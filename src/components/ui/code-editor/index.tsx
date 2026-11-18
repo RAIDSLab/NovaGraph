@@ -89,6 +89,9 @@ export default function CodeEditor({
     () => Math.max(code.split(/\r?\n/).length, 1),
     [code]
   );
+  // Heights of each logical line, so the gutter stays aligned when a long
+  // line wraps onto several visual rows.
+  const [lineHeights, setLineHeights] = useState<number[]>([]);
   const isEmpty = code.trim() === "";
   const chips = useMemo(() => starterChips(graph), [graph]);
   const placeholderText = useMemo(() => placeholderQuery(graph), [graph]);
@@ -206,6 +209,7 @@ export default function CodeEditor({
           placeholderCompartment.of(placeholder(placeholderText)),
           ...cypherLanguageSupport,
           editorTheme,
+          EditorView.lineWrapping,
           EditorView.contentAttributes.of({ spellcheck: "false" }),
           EditorView.updateListener.of((update) => {
             if (update.docChanged) {
@@ -213,6 +217,19 @@ export default function CodeEditor({
             }
             if (update.docChanged || update.selectionSet) {
               setCursor(update.state.selection.main.head);
+            }
+            if (update.docChanged || update.geometryChanged) {
+              const { doc } = update.state;
+              const heights: number[] = [];
+              for (let n = 1; n <= doc.lines; n++) {
+                heights.push(update.view.lineBlockAt(doc.line(n).from).height);
+              }
+              setLineHeights((prev) =>
+                prev.length === heights.length &&
+                prev.every((h, i) => h === heights[i])
+                  ? prev
+                  : heights
+              );
             }
             if (update.docChanged && lineNumbersRef.current) {
               lineNumbersRef.current.scrollTop =
@@ -293,7 +310,11 @@ export default function CodeEditor({
         )}
       >
         {Array.from({ length: lineCount }, (_, i) => (
-          <div key={i} className="text-right">
+          <div
+            key={i}
+            className="text-right"
+            style={lineHeights[i] ? { height: lineHeights[i] } : undefined}
+          >
             {i + 1}
           </div>
         ))}

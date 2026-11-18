@@ -13,6 +13,13 @@ export const nodeStrengthCentrality =
     title: "Node Strength",
     description:
       "Measures the sum of the weights of the edges connected to a node.",
+    ai: {
+      questions: [
+        "Rank nodes by the sum of their edge weights",
+        "Who has the strongest ties overall?",
+      ],
+      requires: { weighted: true },
+    },
     inputs: [],
     wasmFunction: async (igraphController, _) => {
       return await igraphController.strengthCentrality();

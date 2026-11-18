@@ -1,6 +1,8 @@
 import {
   AI_FRAME_CONNECT,
   AI_FRAME_READY,
+  AI_PROTOCOL_VERSION,
+  type AiCallMeta,
   isAiResponse,
   type AiChatMessage,
   type AiErrorCode,
@@ -15,20 +17,29 @@ const CHAT_TIMEOUT_MS = 180_000;
 export class AiAssistError extends Error {
   constructor(
     readonly code: AiErrorCode | "not-connected" | "timeout",
-    message: string
+    message: string,
+    /** Time the frame spent on the provider call before it failed. */
+    readonly latencyMs?: number
   ) {
     super(message);
     this.name = "AiAssistError";
   }
 }
 
-type ChatResult = { toolCall: AiToolCall | null; text: string; model: string };
+type ChatResult = {
+  toolCall: AiToolCall | null;
+  text: string;
+  reasoning: string | null;
+  meta: AiCallMeta;
+};
 
 type Pending = {
   resolve: (value: ChatResult) => void;
   reject: (error: AiAssistError) => void;
   cleanup: () => void;
 };
+
+export type FrameProblem = "version-mismatch";
 
 /** Only the frame itself, on its own origin, may open the channel. */
 export function isReadyFromFrame(
@@ -57,7 +68,12 @@ export class AiFrameClient {
 
   constructor(
     private readonly frameOrigin: string,
-    private readonly onStatus: (status: AiStatus | null) => void
+    private readonly onStatus: (
+      status: AiStatus | null,
+      saved?: boolean
+    ) => void,
+    private readonly onProblem: (problem: FrameProblem | null) => void = () =>
+      undefined
   ) {}
 
   /** Start listening for `iframe` to announce itself. Returns a detach function. */
@@ -66,6 +82,14 @@ export class AiFrameClient {
       if (!isReadyFromFrame(event, this.frameOrigin, iframe.contentWindow)) {
         return;
       }
+      const version = (event.data as { version?: unknown }).version;
+      if (version !== AI_PROTOCOL_VERSION) {
+        // App and frame are deployed separately; one is out of date.
+        this.disconnect();
+        this.onProblem("version-mismatch");
+        return;
+      }
+      this.onProblem(null);
       this.connect(iframe);
     };
     window.addEventListener("message", onMessage);
@@ -85,7 +109,7 @@ export class AiFrameClient {
     this.port = channel.port1;
     this.port.onmessage = (event) => this.receive(event.data);
     iframe.contentWindow?.postMessage(
-      { type: AI_FRAME_CONNECT },
+      { type: AI_FRAME_CONNECT, version: AI_PROTOCOL_VERSION },
       this.frameOrigin,
       [channel.port2]
     );
@@ -113,7 +137,7 @@ export class AiFrameClient {
   private receive(data: unknown) {
     if (!isAiResponse(data)) return;
     if (data.type === "status") {
-      this.onStatus(data.status);
+      this.onStatus(data.status, data.saved === true);
       return;
     }
     const pending = this.pending.get(data.id);
@@ -124,10 +148,13 @@ export class AiFrameClient {
       pending.resolve({
         toolCall: data.toolCall,
         text: data.text,
-        model: data.model,
+        reasoning: data.reasoning,
+        meta: data.meta,
       });
     } else {
-      pending.reject(new AiAssistError(data.code, data.message));
+      pending.reject(
+        new AiAssistError(data.code, data.message, data.latencyMs)
+      );
     }
   }
 

@@ -18,6 +18,13 @@ export const scc = createGraphAlgorithm<SCCOutputData>({
   id: "scc",
   title: "Strongly Connected (SCC)",
   description: "Finds the strongly connected components in a graph.",
+  ai: {
+    questions: [
+      "Groups whose members can all reach one another along edge directions",
+      "Is the directed graph strongly connected?",
+    ],
+    requires: { directed: true },
+  },
   inputs: [],
   wasmFunction: async (igraphController, _) => {
     return await igraphController.stronglyConnectedComponents();

@@ -18,6 +18,12 @@ export const jaccardSimilarity =
     title: "Jaccard Similarity",
     description:
       "Measures the similarity between two sets of nodes. Enter 2 to 32 nodes to compare.",
+    ai: {
+      questions: [
+        "Compare chosen nodes by the overlap of their neighbours",
+        "Which of these nodes have the most contacts in common?",
+      ],
+    },
     inputs: [
       createAlgorithmSelectInput({
         id: "jaccard-nodes",

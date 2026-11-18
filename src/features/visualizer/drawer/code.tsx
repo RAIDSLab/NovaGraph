@@ -11,6 +11,7 @@ import { CYPHER_DEFAULT_LIMIT } from "../result-caps";
 import CodeOutputTabs from "./tabs";
 
 import { Button } from "~/components/ui/button";
+
 import CopyButton from "~/components/ui/code-editor/copy-button";
 
 export default observer(function CodeTabContent({

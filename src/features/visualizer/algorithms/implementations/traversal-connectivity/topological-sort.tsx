@@ -13,6 +13,13 @@ export const topologicalSort = createGraphAlgorithm<TopologicalSortOutputData>({
   title: "Topological Sort",
   description:
     "Orders nodes in a directed acyclic graph (DAG) such that all edges go from earlier to later nodes",
+  ai: {
+    questions: [
+      "Order the nodes so that every edge points from earlier to later",
+      "Dependency or prerequisite order of the nodes",
+    ],
+    requires: { directed: true },
+  },
   inputs: [],
   wasmFunction: async (igraphController, _) => {
     return await igraphController.topologicalSort();

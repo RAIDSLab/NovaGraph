@@ -1,6 +1,8 @@
 import type Anthropic from "@anthropic-ai/sdk";
 
 import {
+  anthropicUsage,
+  clipReasoning,
   ProviderError,
   type ChatInput,
   type ChatOutput,
@@ -57,22 +59,35 @@ export function normalizeAnthropicMessage(message: {
   content: Anthropic.ContentBlock[];
   stop_reason: Anthropic.StopReason | null;
   model: string;
+  usage?: unknown;
 }): ChatOutput {
   if (message.stop_reason === "refusal") {
     throw new ProviderError("refused", "The model declined this request");
   }
   let text = "";
+  let reasoning = "";
   let toolCall: ChatOutput["toolCall"] = null;
+  let toolCallCount = 0;
   for (const block of message.content) {
     if (block.type === "text") text += block.text;
-    else if (block.type === "tool_use" && !toolCall) {
-      toolCall = { name: block.name, input: block.input };
+    else if (block.type === "thinking") reasoning += `${block.thinking}\n`;
+    else if (block.type === "tool_use") {
+      toolCallCount++;
+      toolCall ??= { name: block.name, input: block.input };
     }
   }
   if (!toolCall && !text && message.stop_reason === "max_tokens") {
     throw new ProviderError("provider", "The model ran out of output tokens");
   }
-  return { toolCall, text: text.trim(), model: message.model };
+  return {
+    toolCall,
+    text: text.trim(),
+    reasoning: clipReasoning(reasoning),
+    model: message.model,
+    usage: anthropicUsage(message.usage),
+    stopReason: message.stop_reason,
+    toolCallCount,
+  };
 }
 
 export const anthropicProvider: Provider = {
@@ -100,6 +115,8 @@ export const anthropicProvider: Provider = {
       })
     );
 
+    // `effort` and summarized thinking need a recent model; older ones reject
+    // them and get the same request without.
     const request = (withEffort: boolean) =>
       client.messages.create(
         {
@@ -109,7 +126,16 @@ export const anthropicProvider: Provider = {
           tools,
           messages: input.messages,
           // Picking an algorithm is a routing decision, not deep reasoning.
-          ...(withEffort ? { output_config: { effort: "low" as const } } : {}),
+          // The summary is what the user sees under "model reasoning".
+          ...(withEffort
+            ? {
+                output_config: { effort: "low" as const },
+                thinking: {
+                  type: "adaptive" as const,
+                  display: "summarized" as const,
+                },
+              }
+            : {}),
         },
         { signal: input.signal }
       );
@@ -121,7 +147,7 @@ export const anthropicProvider: Provider = {
         // Older models reject `effort`; the request is otherwise valid for them.
         if (
           error instanceof sdk.default.BadRequestError &&
-          /effort|output_config/i.test(error.message)
+          /effort|output_config|thinking|display/i.test(error.message)
         ) {
           return normalizeAnthropicMessage(await request(false));
         }

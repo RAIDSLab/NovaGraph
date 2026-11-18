@@ -7,7 +7,11 @@
  * message types.
  */
 
-export const AI_PROTOCOL_VERSION = 1;
+/**
+ * Bump on any change to the messages below. The app and the frame are built
+ * and deployed separately, so each refuses to talk to a different version.
+ */
+export const AI_PROTOCOL_VERSION = 4;
 
 /** Sent with `window.postMessage`; everything afterwards uses the port. */
 export const AI_FRAME_READY = "novagraph-ai:ready";
@@ -19,6 +23,8 @@ export type JsonSchema = {
   properties?: Record<string, JsonSchema>;
   required?: string[];
   items?: JsonSchema;
+  minItems?: number;
+  maxItems?: number;
   enum?: (string | number)[];
   minimum?: number;
   maximum?: number;
@@ -48,6 +54,30 @@ export type AiStatus = {
 };
 
 export type AiToolCall = { name: string; input: unknown };
+
+/**
+ * Token counts as reported by the provider, normalised. `inputTokens` is the
+ * whole prompt, including any part served from or written to the cache.
+ * A field is null when the provider did not report it.
+ */
+export type AiUsage = {
+  inputTokens: number | null;
+  outputTokens: number | null;
+  cacheReadTokens: number | null;
+  cacheWriteTokens: number | null;
+};
+
+/** What the frame measured about one model call. Contains no content. */
+export type AiCallMeta = {
+  model: string;
+  usage: AiUsage | null;
+  /** Provider's own stop reason (`end_turn`, `tool_use`, `stop`, …). */
+  stopReason: string | null;
+  /** Wall time of the provider call, measured inside the frame. */
+  latencyMs: number;
+  /** Tool calls the model made; only the first is used. */
+  toolCallCount: number;
+};
 
 export type AiErrorCode =
   | "not-configured"
@@ -80,15 +110,35 @@ export type AiRequest =
 
 /** Frame → app. */
 export type AiResponse =
-  | { type: "status"; status: AiStatus }
+  | {
+      type: "status";
+      status: AiStatus;
+      /**
+       * True when the user has just saved settings in the frame, so the app
+       * can close the settings dialog.
+       */
+      saved?: boolean;
+    }
   | {
       type: "result";
       id: string;
       toolCall: AiToolCall | null;
       text: string;
-      model: string;
+      /**
+       * The model's reasoning as the provider returns it (a summary for
+       * Anthropic models), or null. Shown to the user on request.
+       */
+      reasoning: string | null;
+      meta: AiCallMeta;
     }
-  | { type: "error"; id: string; code: AiErrorCode; message: string };
+  | {
+      type: "error";
+      id: string;
+      code: AiErrorCode;
+      message: string;
+      /** Present when the provider was reached before the failure. */
+      latencyMs?: number;
+    };
 
 export function isAiRequest(value: unknown): value is AiRequest {
   if (typeof value !== "object" || value === null) return false;

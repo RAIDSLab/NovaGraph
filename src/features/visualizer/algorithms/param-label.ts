@@ -29,11 +29,29 @@ function formatValue(value: unknown): string | null {
  * of the same algorithm stay distinguishable in the baseline picker. File
  * inputs are skipped because their contents are far too large to label with.
  */
-export function buildParamLabel(inputs: InputType[], args: unknown[]): string {
+export function buildParamLabel(
+  inputs: InputType[],
+  args: unknown[],
+  /**
+   * Display name for a node id. Node inputs hold internal ids such as
+   * `0_14`; with this the label reads `Start Node=Grin` instead.
+   */
+  nodeName?: (id: string) => string | undefined
+): string {
   const parts: string[] = [];
   inputs.forEach((input, index) => {
     if (input.type === "file") return;
-    const formatted = formatValue(args[index]);
+    let value = args[index];
+    if (
+      nodeName &&
+      input.type === "algorithm-select" &&
+      input.source === "nodes"
+    ) {
+      const name = (id: unknown) =>
+        typeof id === "string" ? (nodeName(id) ?? id) : id;
+      value = Array.isArray(value) ? value.map(name) : name(value);
+    }
+    const formatted = formatValue(value);
     if (formatted == null) return;
     parts.push(`${input.displayName}=${formatted}`);
   });

@@ -17,6 +17,11 @@ export const dfs = createGraphAlgorithm<DFSOutputData>({
   title: "Depth-First Search",
   description:
     "Traverses the graph from a source by exploring as far as possible along one branch before backtracking. It continues until all nodes are visited.",
+  ai: {
+    questions: [
+      "Explore as deep as possible from one node before backtracking",
+    ],
+  },
   inputs: [
     createAlgorithmSelectInput({
       id: "dfs-start-node",

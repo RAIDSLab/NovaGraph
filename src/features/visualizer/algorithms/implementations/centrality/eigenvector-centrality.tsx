@@ -12,6 +12,12 @@ export const eigenvectorCentrality =
     id: "eigenvector-centrality",
     title: "Eigenvector Centrality",
     description: "Measures the influence of a node in a network.",
+    ai: {
+      questions: [
+        "Whose importance comes from having important neighbours?",
+        "Rank nodes by the prestige of their contacts",
+      ],
+    },
     inputs: [],
     wasmFunction: async (igraphController, _) => {
       return await igraphController.eigenvectorCentrality();

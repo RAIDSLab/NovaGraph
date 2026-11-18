@@ -11,6 +11,12 @@ export const kCore = createGraphAlgorithm<KCoreOutputData>({
   title: "K-Core Decomposition",
   description:
     "Finds groups of nodes where each has at least k neighbors within the group.",
+  ai: {
+    questions: [
+      "Which nodes remain once every node with fewer than k neighbours is removed?",
+      "Find the most cohesive inner group of the network",
+    ],
+  },
   inputs: [
     createNumberInput({
       id: "k-core-k",

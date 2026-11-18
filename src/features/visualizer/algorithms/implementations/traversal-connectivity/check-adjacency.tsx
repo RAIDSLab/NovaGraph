@@ -10,6 +10,9 @@ export const checkAdjacency =
     id: "check-adjacency",
     title: "Check Adjacency",
     description: "Checks to see if two nodes are connected by a single edge.",
+    ai: {
+      questions: ["Is there an edge between two given nodes?"],
+    },
     inputs: [
       createAlgorithmSelectInput({
         id: "check-adjacency-start-node",

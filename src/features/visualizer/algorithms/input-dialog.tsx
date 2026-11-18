@@ -9,7 +9,10 @@ import InputComponent, {
 import type VisualizerStore from "../store";
 import { useStore } from "../hooks/use-store";
 
-import type { BaseGraphAlgorithm } from "./implementations";
+import type {
+  BaseGraphAlgorithm,
+  BaseGraphAlgorithmResult,
+} from "./implementations";
 import { buildParamLabel } from "./param-label";
 
 import { SidebarMenuButton } from "~/components/ui/sidebar";
@@ -80,8 +83,12 @@ const waitForRenderDone = (runId: string): Promise<void> =>
  */
 export type InputDialogPrefill = {
   values: Record<string, unknown>;
+  /** Why this algorithm was proposed, in the words of whoever proposed it. */
+  reason?: string;
   /** Shown above the inputs: what was left out and why. */
   notes?: string[];
+  /** Shown first, as a caution: the algorithm does not suit this graph. */
+  warnings?: string[];
   onClose: () => void;
 };
 
@@ -112,13 +119,14 @@ export default function InputDialog({
   algorithm: BaseGraphAlgorithm;
   nodes: GraphNode[];
   setActiveAlgorithm: (a: BaseGraphAlgorithm | null) => void;
-  setActiveResponse: (a: unknown) => void;
+  setActiveResponse: (a: BaseGraphAlgorithmResult | null) => void;
   separator?: boolean;
   prefill?: InputDialogPrefill;
 }) {
   // Hooks
   const { startLoading, stopLoading } = useLoading();
-  const { commitAlgorithmRun } = useStore();
+  const { commitAlgorithmRun, database } = useStore();
+  const nodesById = database.graph.nodesMap;
 
   // States
   const inputs = useMemo(
@@ -183,7 +191,10 @@ export default function InputDialog({
         commitAlgorithmRun(
           algorithm,
           algorithmResponse,
-          buildParamLabel(algorithm.inputs, args)
+          buildParamLabel(algorithm.inputs, args, (id) => {
+            const node = nodesById.get(id);
+            return node ? String(node._primaryKeyValue) : undefined;
+          })
         );
         await renderDonePromise;
 
@@ -194,7 +205,8 @@ export default function InputDialog({
           ...igraphTiming,
           T5_ui_e2e_ms: performance.now() - t5Start,
         };
-        timing.primary_prepared_invoke_ms = computePrimaryPreparedInvokeMs(timing);
+        timing.primary_prepared_invoke_ms =
+          computePrimaryPreparedInvokeMs(timing);
 
         if (isBenchmarkTimingEnabled()) {
           // Dense per-node arrays are summarised: stringifying them in full
@@ -214,7 +226,9 @@ export default function InputDialog({
           timing,
           input: args,
           output:
-            "data" in algorithmResponse ? algorithmResponse.data : algorithmResponse,
+            "data" in algorithmResponse
+              ? algorithmResponse.data
+              : algorithmResponse,
         });
       } catch (err) {
         const igraphTiming =
@@ -272,6 +286,19 @@ export default function InputDialog({
           <DialogTitle>{algorithm.title}</DialogTitle>
           <DialogDescription>{algorithm.description}</DialogDescription>
         </DialogHeader>
+        {!!prefill?.reason && (
+          <p className="rounded-md border border-border bg-neutral-low/40 px-3 py-2 text-sm text-typography-primary">
+            <span className="text-typography-secondary">Why: </span>
+            {prefill.reason}
+          </p>
+        )}
+        {!!prefill?.warnings?.length && (
+          <ul className="list-disc space-y-1 pl-5 text-sm text-warning">
+            {prefill.warnings.map((warning, index) => (
+              <li key={index}>{warning}</li>
+            ))}
+          </ul>
+        )}
         {!!prefill?.notes?.length && (
           <ul className="list-disc space-y-1 pl-5 text-sm text-typography-secondary">
             {prefill.notes.map((note, index) => (

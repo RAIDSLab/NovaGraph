@@ -16,6 +16,50 @@ export type GraphSchemaSource = {
   directed: boolean;
 };
 
+/* Direction is stated in the <workspace> section, not here. */
+
+/** Primary-key values per node table, e.g. `{ dolphins_nodes: ["Grin", "Jet"] }`. */
+export type SampleKeys = Record<string, readonly string[]>;
+
+/** Names Cypher accepts bare; anything else needs backticks. */
+export const cypherName = (name: string) =>
+  /^[A-Za-z_][A-Za-z0-9_]*$/.test(name)
+    ? name
+    : `\`${name.replace(/`/g, "``")}\``;
+
+export const quote = (value: string) =>
+  `'${value.replace(/\\/g, "\\\\").replace(/'/g, "\\'")}'`;
+
+export const isNumericType = (type: string | undefined) =>
+  !!type && /INT|SERIAL|FLOAT|DOUBLE|DECIMAL/i.test(type);
+
+/**
+ * Whether algorithms see edge weights: igraph reads a property named
+ * `weight` (any case) from each edge, so it must exist and be numeric.
+ */
+export function hasEdgeWeights(graph: {
+  edgeTables: readonly SchemaEdgeTable[];
+}): boolean {
+  return graph.edgeTables.some((table) =>
+    Object.entries(table.properties).some(
+      ([name, type]) =>
+        name.toLowerCase() === "weight" && isNumericType(String(type))
+    )
+  );
+}
+
+/** A literal for a key value of this table: the sample if allowed, else a placeholder. */
+export function keyLiteral(
+  table: SchemaTable,
+  sample: string | undefined,
+  fallback: string
+) {
+  if (isNumericType(table.primaryKeyType)) {
+    return sample !== undefined && !isNaN(Number(sample)) ? sample : "1";
+  }
+  return quote(sample ?? fallback);
+}
+
 const columns = (table: SchemaTable, withKey: boolean) => {
   const cols = Object.entries(table.properties)
     .filter(([name]) => name !== table.primaryKey)
@@ -30,16 +74,15 @@ const columns = (table: SchemaTable, withKey: boolean) => {
 
 /**
  * The graph's schema as text for a prompt: table names, property names and
- * types, and which tables each relationship connects. It deliberately takes
- * only the table definitions, never nodes or edges, so no stored value can
- * reach a model through it.
+ * types, which tables each relationship connects, and how a node is named.
+ * Stored values appear only through `sampleKeys`, which the caller passes
+ * when the user shares results; without it nothing stored reaches a model.
  */
-export function describeGraphSchema(graph: GraphSchemaSource): string {
+export function describeGraphSchema(
+  graph: GraphSchemaSource,
+  sampleKeys?: SampleKeys
+): string {
   const lines = [
-    graph.directed
-      ? "The graph is directed."
-      : "The graph is undirected: write relationship patterns without an arrow, (a)-[:REL]-(b).",
-    "",
     "Node tables:",
     ...graph.nodeTables.map(
       (table) => `- ${table.tableName}(${columns(table, true).join(", ")})`
@@ -52,7 +95,110 @@ export function describeGraphSchema(graph: GraphSchemaSource): string {
       return `- ${table.tableName}(FROM ${table.sourceTableName} TO ${table.targetTableName}${tail})`;
     }),
   ];
-  if (graph.nodeTables.length === 0) lines.splice(3, 0, "- (none)");
+  if (graph.nodeTables.length === 0) lines.splice(1, 0, "- (none)");
   if (graph.edgeTables.length === 0) lines.push("- (none)");
+
+  if (graph.nodeTables.length > 0) {
+    lines.push(
+      "",
+      "How nodes are named: the name the app shows for a node, and the name used in results and by the user, is the value of its table's primary key. Match a node by that property, never by a property the table does not have:"
+    );
+    for (const table of graph.nodeTables) {
+      const samples = sampleKeys?.[table.tableName] ?? [];
+      const example = `(n:${cypherName(table.tableName)} {${cypherName(table.primaryKey)}: ${keyLiteral(table, samples[0], "…")}})`;
+      lines.push(
+        `- ${table.tableName}: key ${table.primaryKey}, match with ${example}${
+          samples.length
+            ? `; example keys: ${samples.map(quote).join(", ")}`
+            : ""
+        }`
+      );
+    }
+  }
   return lines.join("\n");
+}
+
+/**
+ * Worked Kuzu queries written against this graph's own tables, so the model
+ * copies the right table and key names instead of a generic example's.
+ * Every statement here must plan in Kuzu; the evaluation checks that.
+ */
+export function buildQueryExamples(
+  graph: GraphSchemaSource,
+  sampleKeys?: SampleKeys
+): string | null {
+  const nodeTables = new Map(graph.nodeTables.map((t) => [t.tableName, t]));
+  // Prefer a relationship between nodes of one table: neighbours, paths and
+  // common neighbours all make sense there.
+  const rel =
+    graph.edgeTables.find(
+      (t) =>
+        t.sourceTableName === t.targetTableName &&
+        nodeTables.has(t.sourceTableName)
+    ) ??
+    graph.edgeTables.find(
+      (t) =>
+        nodeTables.has(t.sourceTableName) && nodeTables.has(t.targetTableName)
+    );
+  if (!rel) return null;
+
+  const from = nodeTables.get(rel.sourceTableName)!;
+  const to = nodeTables.get(rel.targetTableName)!;
+  const T = cypherName(from.tableName);
+  const U = cypherName(to.tableName);
+  const P = cypherName(from.primaryKey);
+  const Q = cypherName(to.primaryKey);
+  const R = cypherName(rel.tableName);
+  const samples = sampleKeys?.[from.tableName] ?? [];
+  const a = keyLiteral(from, samples[0], "A");
+  const b = keyLiteral(from, samples[1], "B");
+  const arrow = graph.directed ? "->" : "-";
+  const same = from.tableName === to.tableName;
+
+  const examples: [string, string][] = [
+    [
+      "Direct neighbours of one node",
+      `MATCH (a:${T} {${P}: ${a}})-[:${R}]-(n:${U}) RETURN DISTINCT n.${Q} AS neighbour`,
+    ],
+    [
+      "Number of neighbours per node, highest first",
+      `MATCH (a:${T})-[:${R}]-(n:${U}) RETURN a.${P} AS node, count(DISTINCT n) AS neighbours ORDER BY neighbours DESC LIMIT 10`,
+    ],
+  ];
+  if (graph.directed) {
+    examples.push([
+      "Outgoing neighbours only (the graph is directed)",
+      `MATCH (a:${T} {${P}: ${a}})-[:${R}]->(n:${U}) RETURN n.${Q} AS target`,
+    ]);
+  }
+  if (same) {
+    examples.push(
+      [
+        "Nodes within two hops (bounded variable-length path)",
+        `MATCH (a:${T} {${P}: ${a}})-[:${R}*1..2]-(n:${T}) WHERE n.${P} <> a.${P} RETURN DISTINCT n.${P} AS node`,
+      ],
+      [
+        "Common neighbours of two nodes",
+        `MATCH (a:${T} {${P}: ${a}})-[:${R}]-(n:${T})-[:${R}]-(b:${T} {${P}: ${b}}) RETURN DISTINCT n.${P} AS common`,
+      ],
+      [
+        "Shortest path by number of hops",
+        `MATCH p = (a:${T} {${P}: ${a}})-[:${R}* SHORTEST 1..10]${arrow}(b:${T} {${P}: ${b}}) RETURN properties(nodes(p), '${from.primaryKey}') AS route, length(p) AS hops`,
+      ]
+    );
+  }
+  return examples.map(([title, query]) => `${title}:\n${query}`).join("\n\n");
+}
+
+/** Up to `per` primary-key values per node table, from the loaded graph. */
+export function sampleKeysOf(
+  nodes: readonly { tableName: string; _primaryKeyValue: unknown }[],
+  per = 3
+): SampleKeys {
+  const out: Record<string, string[]> = {};
+  for (const node of nodes) {
+    const list = (out[node.tableName] ??= []);
+    if (list.length < per) list.push(String(node._primaryKeyValue));
+  }
+  return out;
 }

@@ -18,6 +18,12 @@ export const mst = createGraphAlgorithm<MinimalSpanningTreeOutputData>({
   title: "Minimum Spanning Tree",
   description:
     "Finds the subset of edges that connects all nodes in the graph with the minimum possible total edge weight.",
+  ai: {
+    questions: [
+      "Cheapest set of edges that keeps every node connected",
+      "Backbone network with the least total edge weight",
+    ],
+  },
   inputs: [],
   wasmFunction: async (igraphController, _) => {
     return await igraphController.minimumSpanningTree();

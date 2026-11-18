@@ -1,6 +1,8 @@
 import type { AiToolDefinition } from "../../../shared/ai-protocol";
 
 import {
+  chatCompletionUsage,
+  clipReasoning,
   errorCodeForStatus,
   parseJsonToolCall,
   ProviderError,
@@ -63,9 +65,15 @@ async function request(
   }
 
   if (!response.ok) {
+    const url = joinUrl(endpoint.baseUrl, path);
+    const hint =
+      response.status === 404 && !/\/v1(\/|$)/.test(new URL(url).pathname)
+        ? ` Nothing was found at ${url}. OpenAI-compatible servers usually serve their API under /v1, for example http://localhost:1234/v1.`
+        : "";
     throw new ProviderError(
       errorCodeForStatus(response.status),
-      readErrorMessage(body) ?? `The endpoint answered ${response.status}`
+      (readErrorMessage(body) ?? `The endpoint answered ${response.status}.`) +
+        hint
     );
   }
   return body;
@@ -89,9 +97,13 @@ export function normalizeChatCompletion(
 ): ChatOutput {
   const record = (body ?? {}) as {
     model?: unknown;
+    usage?: unknown;
     choices?: {
+      finish_reason?: unknown;
       message?: {
         content?: unknown;
+        reasoning?: unknown;
+        reasoning_content?: unknown;
         refusal?: unknown;
         tool_calls?: {
           function?: { name?: unknown; arguments?: unknown };
@@ -108,9 +120,31 @@ export function normalizeChatCompletion(
   }
 
   const model = typeof record.model === "string" ? record.model : fallbackModel;
-  const text =
-    typeof message.content === "string" ? message.content.trim() : "";
+  const finish = record.choices?.[0]?.finish_reason;
+  // Thinking models report reasoning in one of three ways: `reasoning`
+  // (Ollama), `reasoning_content` (vLLM, DeepSeek), or <think> tags inside
+  // the content. Take it out of the content either way.
+  const raw = typeof message.content === "string" ? message.content : "";
+  const tagged: string[] = [];
+  const text = raw
+    .replace(/<think>([\s\S]*?)(<\/think>|$)/gi, (_, inner: string) => {
+      tagged.push(inner);
+      return "";
+    })
+    .trim();
+  const reasoning = clipReasoning(
+    [message.reasoning, message.reasoning_content, ...tagged]
+      .filter((part): part is string => typeof part === "string")
+      .join("\n")
+  );
+  const meta = {
+    reasoning,
+    model,
+    usage: chatCompletionUsage(record.usage),
+    stopReason: typeof finish === "string" ? finish : null,
+  };
 
+  const toolCallCount = message.tool_calls?.length ?? 0;
   const call = message.tool_calls?.[0]?.function;
   if (call && typeof call.name === "string") {
     let input: unknown = call.arguments ?? {};
@@ -124,13 +158,20 @@ export function normalizeChatCompletion(
         );
       }
     }
-    return { toolCall: { name: call.name, input }, text, model };
+    return {
+      ...meta,
+      toolCall: { name: call.name, input },
+      text,
+      toolCallCount,
+    };
   }
 
   // Small local models often write the call into the reply text instead.
   const written = parseJsonToolCall(text, toolNames);
-  if (written) return { toolCall: written, text: "", model };
-  return { toolCall: null, text, model };
+  if (written) {
+    return { ...meta, toolCall: written, text: "", toolCallCount: 1 };
+  }
+  return { ...meta, toolCall: null, text, toolCallCount: 0 };
 }
 
 /** Instructions for models that cannot use the tool-call channel at all. */

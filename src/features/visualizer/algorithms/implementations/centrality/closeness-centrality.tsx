@@ -13,6 +13,12 @@ export const closenessCentrality =
     title: "Closeness Centrality",
     description:
       "Measures the average shortest path between a node and all other nodes.",
+    ai: {
+      questions: [
+        "Which node has the smallest average distance to all others?",
+        "Who sits in the most central position by distance?",
+      ],
+    },
     inputs: [],
     wasmFunction: async (igraphController, _) => {
       return await igraphController.closenessCentrality();

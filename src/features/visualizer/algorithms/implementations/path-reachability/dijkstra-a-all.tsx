@@ -19,6 +19,12 @@ export const dijkstraAToAll = createGraphAlgorithm<DijkstraAToAllOutputData>({
   id: "dijkstra-a-all",
   title: "Dijkstra (A to All)",
   description: "Finds the shortest path from one node to all other nodes",
+  ai: {
+    questions: [
+      "How far is every node from a given start node?",
+      "Single-source shortest paths from one node",
+    ],
+  },
   inputs: [
     createAlgorithmSelectInput({
       id: "dijkstra-a-to-all-start-node",

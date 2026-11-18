@@ -12,6 +12,12 @@ export const graphDiameter = createGraphAlgorithm<GraphDiameterOutputData>({
   id: "graph-diameter",
   title: "Graph Diameter",
   description: "Calculates the longest shortest path between any two nodes.",
+  ai: {
+    questions: [
+      "How far apart are the two most distant nodes?",
+      "Longest shortest path in the graph",
+    ],
+  },
   inputs: [],
   wasmFunction: async (igraphController, _) => {
     return await igraphController.graphDiameter();

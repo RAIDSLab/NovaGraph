@@ -14,6 +14,12 @@ export const missingEdgePrediction =
     title: "Missing Edge Prediction",
     description:
       "Fits a Hierarchical Random Graph (HRG) model to the graph and predicts missing edges based on the model.",
+    ai: {
+      questions: [
+        "Which links are likely to appear in future?",
+        "Suggest new connections that the structure implies",
+      ],
+    },
     inputs: [
       createNumberInput({
         id: "missing-edge-prediction-sample-size",
