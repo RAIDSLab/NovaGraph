@@ -6,8 +6,8 @@ export default defineConfig({
   test: {
     environment: "node",
     globals: true,
-    include: ["tests/**/*.test.{ts,js}", "src/**/*.test.{ts,tsx}"],
+    include: ["dev/**/*.test.{ts,js}", "src/**/*.test.{ts,tsx}"],
     // Boots Kuzu WASM at import time, so it cannot run under the node environment.
-    exclude: ["tests/kuzuHelpers/createSchema.test.js"],
+    exclude: ["dev/kuzuHelpers/createSchema.test.js"],
   },
 });

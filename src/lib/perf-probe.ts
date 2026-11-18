@@ -1,7 +1,7 @@
 import { isBenchmarkTimingEnabled } from "~/igraph/benchmark-timing";
 
 /**
- * Phase timings for the perf harness (scripts/perf). Active only when
+ * Phase timings for the perf harness (dev/perf). Active only when
  * VITE_BENCHMARK_TIMING is on; otherwise every helper is a pass-through.
  */
 export type PerfEntry = {

@@ -138,7 +138,7 @@ ENV NODE_ENV=production
 # - KUZU_DB_PATH / VITE_KUZU_DB_PATH: optional database path for persistent mode
 # - VITE_BENCHMARK_TIMING: set at image build time for production (default: "false")
 # Note: VITE_ prefixed variables are for client-side access in Vite
-COPY scripts/spa-server.mjs scripts/security-headers.mjs ./scripts/
+COPY server/spa-server.mjs server/security-headers.mjs ./server/
 COPY --from=build /src/build/client ./build/client
 # The AI frame is served on its own port (its own origin) by the same process.
 COPY --from=build /src/build/ai-frame ./build/ai-frame

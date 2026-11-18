@@ -7,6 +7,9 @@
 /.react-router/
 /build/
 
+# AI browser tests
+/.ai-e2e/
+
 # Graph.js
 # /src/graph.js
 # /src/graph.wasm
@@ -17,5 +20,5 @@
 
 docs/
 
-# perf harness generated graphs
-/scripts/perf/.data/
+# Local tests, AI evals and perf harness (not tracked)
+/dev/

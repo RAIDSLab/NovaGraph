@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 /**
  * Writes `_headers` next to each build so static hosts (Cloudflare Pages /
- * Workers static assets) send the same headers as `scripts/spa-server.mjs`.
+ * Workers static assets) send the same headers as `server/spa-server.mjs`.
  * Runs after the builds; the app's CSP needs the hashes of the inline scripts
  * React Router puts in the built index.html.
  */
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { loadEnv } from "vite";
@@ -25,7 +25,8 @@ const env = {
   ...process.env,
 };
 
-const appDir = join(ROOT, "build/client");
+const buildDir = resolve(ROOT, process.env.NOVAGRAPH_BUILD_DIR ?? "build");
+const appDir = join(buildDir, "client");
 if (existsSync(join(appDir, "index.html"))) {
   const html = readFileSync(join(appDir, "index.html"), "utf8");
   writeFileSync(
@@ -38,10 +39,10 @@ if (existsSync(join(appDir, "index.html"))) {
       })
     )
   );
-  console.log("wrote build/client/_headers");
+  console.log(`wrote ${relative(ROOT, join(appDir, "_headers"))}`);
 }
 
-const frameDir = join(ROOT, "build/ai-frame");
+const frameDir = join(buildDir, "ai-frame");
 if (existsSync(join(frameDir, "index.html"))) {
   if (!env.VITE_APP_ORIGIN) {
     console.warn(
@@ -52,5 +53,5 @@ if (existsSync(join(frameDir, "index.html"))) {
     join(frameDir, "_headers"),
     headersFile(aiFrameHeaders({ appOrigin: env.VITE_APP_ORIGIN }))
   );
-  console.log("wrote build/ai-frame/_headers");
+  console.log(`wrote ${relative(ROOT, join(frameDir, "_headers"))}`);
 }

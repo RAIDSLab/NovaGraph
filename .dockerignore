@@ -1,6 +1,7 @@
 # Node & Vite
 node_modules
 build
+.ai-e2e
 dist
 .vite
 .cache
@@ -24,3 +25,6 @@ README.md
 src/graph.js
 src/graph.wasm
 src/graph.d.ts
+
+# Local tests, evals and perf harness
+dev

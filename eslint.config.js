@@ -14,6 +14,7 @@ export default [
       "**/node_modules/**",
       "dist/**",
       "build/**",
+      ".ai-e2e/**",
       ".react-router/**",
       "**/graph.js",
       "**/graph.d.ts",
@@ -73,7 +74,13 @@ export default [
       "import/no-unresolved": "off",
       "import/no-extraneous-dependencies": [
         "error",
-        { devDependencies: ["**/*.test.tsx", "**/*.test.ts"] },
+        {
+          devDependencies: [
+            "**/*.test.tsx",
+            "**/*.test.ts",
+            "dev/ai-e2e/**/*.ts",
+          ],
+        },
       ],
 
       "jsx-a11y/anchor-is-valid": "warn",

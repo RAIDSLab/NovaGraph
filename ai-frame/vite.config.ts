@@ -1,8 +1,9 @@
 import { fileURLToPath } from "node:url";
+import { resolve } from "node:path";
 
 import { defineConfig, loadEnv } from "vite";
 
-import { aiFrameHeaders } from "../scripts/security-headers.mjs";
+import { aiFrameHeaders } from "../server/security-headers.mjs";
 
 const root = fileURLToPath(new URL(".", import.meta.url));
 const repo = fileURLToPath(new URL("..", import.meta.url));
@@ -19,7 +20,11 @@ export default defineConfig(({ mode }) => {
     root,
     envDir: repo,
     build: {
-      outDir: fileURLToPath(new URL("../build/ai-frame", import.meta.url)),
+      outDir: resolve(
+        repo,
+        process.env.NOVAGRAPH_BUILD_DIR ?? "build",
+        "ai-frame"
+      ),
       emptyOutDir: true,
       target: "es2022",
     },

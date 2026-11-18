@@ -15,7 +15,7 @@ export default {
       isolatedModules: true
     }]
   },
-  testMatch: ['**/tests/**/*.test.{ts,js}'],
+  testMatch: ['**/dev/**/*.test.{ts,js}'],
   transformIgnorePatterns: [
     'node_modules/(?!(kuzu-wasm|.*\\.js$)/)',
     'src/graph\\.js$'

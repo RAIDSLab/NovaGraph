@@ -89,7 +89,11 @@ function serve({ name, root, port, headers }) {
   });
 }
 
-const APP_ROOT = resolve(process.cwd(), "build/client");
+const BUILD_ROOT = resolve(
+  process.cwd(),
+  process.env.NOVAGRAPH_BUILD_DIR ?? "build"
+);
+const APP_ROOT = join(BUILD_ROOT, "client");
 const APP_INDEX = join(APP_ROOT, "index.html");
 if (!existsSync(APP_INDEX)) {
   console.error(`SPA client build not found at ${APP_INDEX}`);
@@ -111,7 +115,7 @@ serve({
   },
 });
 
-const FRAME_ROOT = resolve(process.cwd(), "build/ai-frame");
+const FRAME_ROOT = join(BUILD_ROOT, "ai-frame");
 if (existsSync(join(FRAME_ROOT, "index.html"))) {
   serve({
     name: "AI frame server",
