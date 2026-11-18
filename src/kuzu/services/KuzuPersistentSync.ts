@@ -1,7 +1,6 @@
 // @ts-ignore
 import kuzu from "kuzu-wasm/sync";
 
-import KuzuGraphHelper from "../helpers/KuzuGraphHelper";
 import type { GraphRefresh } from "../helpers/graph-refresh";
 
 import KuzuBaseService from "./KuzuBaseService";
@@ -593,7 +592,6 @@ export default class KuzuPersistentSync extends KuzuBaseService {
         const db = new kuzu.Database(filePath);
         const conn = new kuzu.Connection(db);
         this.connection = conn;
-        this.helper = new KuzuGraphHelper(conn);
         this.db = db;
         this.currentDatabaseName = dbName;
 
@@ -636,7 +634,6 @@ export default class KuzuPersistentSync extends KuzuBaseService {
             // Ignore close errors
           }
           this.connection = null;
-          this.helper = null;
           this.db = null;
           this.currentDatabaseName = null;
 
@@ -727,13 +724,8 @@ export default class KuzuPersistentSync extends KuzuBaseService {
    */
   async disconnectFromDatabase(): Promise<DatabaseOperationResult> {
     try {
-      const db = this.getDatabase();
-      if (
-        !db ||
-        db == undefined ||
-        db == null ||
-        typeof db.close !== "function"
-      ) {
+      const db = this.db;
+      if (!db || typeof db.close !== "function") {
         return {
           success: false,
           error:
@@ -741,6 +733,8 @@ export default class KuzuPersistentSync extends KuzuBaseService {
         };
       }
 
+      this.connection?.close();
+      this.connection = null;
       db.close();
       this.db = null;
       this.currentDatabaseName = null;
@@ -757,6 +751,13 @@ export default class KuzuPersistentSync extends KuzuBaseService {
         error: `Failed to disconnectFromDatabase: ${error.message}`,
       };
     }
+  }
+
+  /**
+   * Get the virtual file system for Kuzu WASM
+   */
+  protected getFileSystem() {
+    return kuzu.getFS();
   }
 
   /**
@@ -1132,7 +1133,6 @@ export default class KuzuPersistentSync extends KuzuBaseService {
       }
 
       this.connection = null;
-      this.helper = null;
       this.initialized = false;
       this.graphSnapshotStateCache = EMPTY_SNAPSHOT_GRAPH_STATE;
 

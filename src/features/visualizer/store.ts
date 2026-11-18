@@ -309,7 +309,7 @@ export default class VisualizerStore {
       for (const query of buildDemoGraphQueries()) {
         const result = await this.controller.db.executeQuery(query);
         if ((result as { success?: boolean } | undefined)?.success === false) {
-          console.warn("[VisualizerStore] Demo graph seed query failed:", query, result);
+          console.warn("[VisualizerStore] Demo graph seed query failed:", query, JSON.stringify((result as any).failedQueries));
           return;
         }
       }
@@ -824,8 +824,9 @@ export default class VisualizerStore {
     }));
   }
 
-  private buildDatabases(databases: string[]) {
-    return [...new Set(databases)].sort((a, b) => a.localeCompare(b));
+  private buildDatabases(databases: (string | null)[]) {
+    const names = databases.filter((name): name is string => !!name);
+    return [...new Set(names)].sort((a, b) => a.localeCompare(b));
   }
 
   private buildGraphFromSnapshotState(snapshot: GraphSnapshotState) {

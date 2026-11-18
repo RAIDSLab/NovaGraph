@@ -87,7 +87,13 @@ const hasVirtualFileSupport = (
     | KuzuPersistentSync
     | KuzuPersistentAsync
     | null
-): service is VirtualFileCapableService =>
+): service is (
+  | KuzuInMemorySync
+  | KuzuInMemoryAsync
+  | KuzuPersistentSync
+  | KuzuPersistentAsync
+) &
+  VirtualFileCapableService =>
   Boolean(
     service &&
       typeof (service as any).writeVirtualFile === "function" &&
@@ -568,7 +574,9 @@ class KuzuController {
     if (!hasDatabaseManagement(this._service)) {
       throw new Error("createDatabase is not available for this service");
     }
-    await this._service.createDatabase(dbName, metadata);
+    await this._service.createDatabase(dbName, {
+      isDirected: metadata?.isDirected ?? true,
+    });
   }
 
   /**

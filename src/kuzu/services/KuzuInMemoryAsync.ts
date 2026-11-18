@@ -61,7 +61,15 @@ export default class KuzuInMemoryAsync extends KuzuAsyncBaseService {
     }
   }
 
+  private initOptions: InMemoryInitOptions = {};
+
+  protected async restartWorker() {
+    // Never wipe the database again when coming back from a crash.
+    await this.initialize({ ...this.initOptions, reset: false });
+  }
+
   async initialize(options: InMemoryInitOptions = {}) {
+    this.initOptions = options;
     this.currentDatabaseName = options.dbPath || "default";
     this.currentDatabaseMetadata = {
       isDirected: true,
@@ -82,7 +90,7 @@ export default class KuzuInMemoryAsync extends KuzuAsyncBaseService {
       initData.reset = true;
     }
 
-    await super.initialize(
+    await super.startWorker(
       () =>
         new Worker(
           new URL("./workers/kuzu-inmemory.worker.ts", import.meta.url),

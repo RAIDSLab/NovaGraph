@@ -66,7 +66,7 @@ const AttributesForm = observer(
             edges: result.edges,
             nodeTables: result.nodeTables,
             edgeTables: result.edgeTables,
-            directed: (result as any).directed ?? database.graph.directed,
+            directed: result.directed,
           });
           toast.success("Node attributes updated successfully!");
         },

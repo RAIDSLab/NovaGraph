@@ -66,9 +66,13 @@ export default class KuzuPersistentAsync extends KuzuAsyncBaseService {
     }
   }
 
+  protected async restartWorker() {
+    await this.initialize();
+  }
+
   async initialize() {
     try {
-      await super.initialize(() => {
+      await super.startWorker(() => {
         try {
           const worker = new Worker(
             new URL("./workers/kuzu-persistent.worker.ts", import.meta.url),

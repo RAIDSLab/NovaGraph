@@ -305,6 +305,9 @@ export function queryResultColorMapExtraction(result: any) {
   const colorMap: ColorMap = {};
   // console.warn("Processing query result for color mapping");
   try {
+    if (typeof result.isSuccess === "function" && !result.isSuccess()) {
+      return {};
+    }
     const fetched = result.getAllObjects();
     const objects = capQueryRows(Array.isArray(fetched) ? fetched : []).rows;
 

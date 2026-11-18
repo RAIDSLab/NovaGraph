@@ -21,6 +21,7 @@ export default class KuzuAsyncBaseService extends KuzuBaseService {
   protected pendingRequests = new Map<number, PendingRequest>();
   private _initializationPromise: Promise<void> | null = null;
   private _createWorker: (() => Worker) | null = null;
+  private _initData: Record<string, unknown> = {};
 
   constructor() {
     super();
@@ -44,13 +45,14 @@ export default class KuzuAsyncBaseService extends KuzuBaseService {
   }
 
   /**
-   * Initialize the async in-memory database
+   * Start the worker and send it the init message with `initData`.
    */
-  protected async initialize(
+  protected async startWorker(
     createWorker: () => Worker,
     initData: Record<string, unknown> = {}
   ) {
     this._createWorker = createWorker;
+    this._initData = initData;
     if (this._initializationPromise) {
       return this._initializationPromise;
     }
@@ -69,10 +71,25 @@ export default class KuzuAsyncBaseService extends KuzuBaseService {
     this.failPendingRequests("Kuzu worker stopped after a memory error");
     this._initializationPromise = null;
     if (!createWorker) return;
-    await this.initialize(createWorker);
+    await this.restartWorker(createWorker, this._initData);
   }
 
-  private async _doInitialize(createWorker: () => Worker) {
+  /**
+   * Bring the service back up after its worker was recycled. Subclasses whose
+   * `initialize` does more than start the worker (e.g. reconnecting a
+   * database) override this to rerun it.
+   */
+  protected async restartWorker(
+    createWorker: () => Worker,
+    initData: Record<string, unknown>
+  ) {
+    await this.startWorker(createWorker, initData);
+  }
+
+  private async _doInitialize(
+    createWorker: () => Worker,
+    initData: Record<string, unknown>
+  ) {
     try {
       // Create Web Worker
       this.worker = createWorker();
@@ -120,7 +137,8 @@ export default class KuzuAsyncBaseService extends KuzuBaseService {
 
       this.worker.onmessageerror = (error) => {
         console.error("Worker message error:", error);
-        const errorMsg = `Worker message channel error: ${error.message || "Failed to deserialize message"}`;
+        const errorMsg =
+          "Worker message channel error: Failed to deserialize message";
         this.pendingRequests.forEach((request) => {
           request.reject(new Error(errorMsg));
         });
@@ -128,7 +146,7 @@ export default class KuzuAsyncBaseService extends KuzuBaseService {
       };
 
       // Initialize the worker
-      await this.sendMessage("init", {});
+      await this.sendMessage("init", initData);
     } catch (error) {
       const errorMessage =
         error instanceof Error ? error.message : String(error);
