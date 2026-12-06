@@ -61,7 +61,8 @@ const RULES: Record<Exclude<QueryPattern, "chain">, RegExp> = {
   ),
   "weighted-path":
     /\b(?:lowest|smallest|minimum|least|cheapest) (?:total )?(?:\w+ )?(?:weight|cost|distance)\b|\bweighted (?:shortest )?path\b|\bcheapest (?:route|path)\b/i,
-  path: /\bshortest\b|\broute\b|\bpaths?\b|\bfewest hops\b|\bhops? between\b|\bhow far\b/i,
+  // Not a bare "route": in a graph of routes it names the relationship.
+  path: /\bshortest\b|\b(?:route|way) (?:from|between)\b|\bpaths?\b|\bfewest hops\b|\bhops? between\b|\bhow far\b/i,
   "common-neighbours":
     /\bin common\b|\bcommon (?:neighbou?rs?|friends?|contacts?)\b|\bmutual\b|\bboth (?:know|connected)\b/i,
   neighbours:
@@ -217,8 +218,11 @@ export function buildPatternExamples(
   );
   add(
     "top",
-    "Nodes with the most neighbours, highest first",
-    `MATCH (a:${T})-[:${R}]-(n:${U}) RETURN a.${P} AS node, count(DISTINCT n) AS neighbours ORDER BY neighbours DESC LIMIT 10`
+    // One node, distinct neighbours: narrower than Degree Centrality's full
+    // ranking of all edges, which is the algorithm's job (rules v25). One
+    // row for "the node with the most", ties broken by the returned alias.
+    `The node with the most distinct neighbours through ${rel.tableName}, ties broken by ${from.primaryKey}`,
+    `MATCH (a:${T})-[:${R}]-(n:${U}) RETURN a.${P} AS node, count(DISTINCT n) AS neighbours ORDER BY neighbours DESC, node LIMIT 1`
   );
 
   const num = firstProperty(from, (type) => isNumericType(type));

@@ -6,9 +6,12 @@ import {
   isAiResponse,
   type AiChatMessage,
   type AiErrorCode,
+  type AiReasoning,
   type AiRequest,
+  type AiEffort,
   type AiStatus,
   type AiToolCall,
+  type AiToolChoice,
   type AiToolDefinition,
 } from "../../../shared/ai-protocol";
 
@@ -158,6 +161,14 @@ export class AiFrameClient {
     }
   }
 
+  /**
+   * Switch to one of the models the user listed in the frame's settings
+   * (`status.choices`). The frame checks it and answers with a status.
+   */
+  select(model: string, effort: AiEffort | null) {
+    this.send({ type: "select", model, effort });
+  }
+
   setTheme(theme: "light" | "dark") {
     this.theme = theme;
     this.send({ type: "theme", theme });
@@ -168,6 +179,8 @@ export class AiFrameClient {
       system: string[];
       tools: AiToolDefinition[];
       messages: AiChatMessage[];
+      toolChoice?: AiToolChoice;
+      reasoning?: AiReasoning;
     },
     signal?: AbortSignal
   ): Promise<ChatResult> {

@@ -1,4 +1,4 @@
-import { Code, FileText } from "lucide-react";
+import { Code, Database, FileText } from "lucide-react";
 import type React from "react";
 
 import { TabsList, TabsTrigger } from "~/components/ui/tabs";
@@ -10,7 +10,7 @@ export default function CodeOutputTabs({
   className,
 }: {
   enableOutput: boolean;
-  /** When false (non-persistent/in-memory graph), hide Code tab since query execution is not supported */
+  /** When false (non-persistent/in-memory graph), hide Cypher/Code tabs */
   showCodeTab?: boolean;
 } & React.HTMLAttributes<HTMLDivElement>) {
   // When only Output tab is available, no need to show tab switcher
@@ -19,7 +19,10 @@ export default function CodeOutputTabs({
   }
   return (
     <TabsList className={cn("flex items-center gap-2", className)}>
-      {/* Tabs */}
+      <TabsTrigger value="cypher">
+        <Database />
+        Cypher
+      </TabsTrigger>
       <TabsTrigger value="code">
         <Code />
         Code

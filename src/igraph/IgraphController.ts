@@ -32,7 +32,7 @@ import type { JaccardSimilarityResult } from "./algorithms/Misc/IgraphJaccardSim
 import type { MissingEdgePredictionResult } from "./algorithms/Misc/IgraphMissingEdgePrediction";
 import type { TopologicalSortResult } from "./algorithms/Misc/IgraphTopologicalSort";
 import type { VerticesAreAdjacentResult } from "./algorithms/Misc/IgraphVerticesAreAdjacent";
-import type { GraphModule } from "./types";
+import type { GraphModule, KuzuToIgraphParseResult } from "./types";
 import type {
   IgraphWorkerAlgorithmName,
   IgraphWorkerGraphSnapshot,
@@ -51,12 +51,13 @@ import {
 } from "./benchmark-timing";
 import {
   compactTransferList,
+  parseKuzuToIgraphInput,
+  parseTablesToIgraphInput,
   toCompactTopology,
 } from "./utils/parseKuzuToIgraphInput";
 import { createSyncCoalescer, type SyncCoalescer } from "./utils/syncCoalescer";
 
 import { perfRecord, perfTime } from "~/lib/perf-probe";
-
 import { isMemoryError } from "~/kuzu/services/KuzuDatabaseRecovery";
 import type {
   EdgeSchema,
@@ -469,6 +470,51 @@ export class IgraphController {
         graphVersion,
       })) as TResult;
     }
+  }
+
+  private _customGraphs: {
+    epoch: number;
+    directed: boolean;
+    graphs: Map<string, Promise<KuzuToIgraphParseResult>>;
+  } | null = null;
+
+  /**
+   * The current graph parsed as the igraph worker parses it, on the main
+   * thread, for algorithms that run outside igraph (generated ones). Node
+   * index i is igraph vertex i; `cosmographIndex` maps it to the store.
+   * With `edgeTables`, only those relationship tables and the nodes of
+   * their node tables. An edge without a weight counts 1.0 (igraph's own
+   * runs count it 0). Cached until the graph or its direction changes.
+   */
+  customAlgorithmGraph(
+    edgeTables?: readonly string[]
+  ): Promise<KuzuToIgraphParseResult> {
+    const directed = this._getDirection();
+    let cache = this._customGraphs;
+    if (
+      !cache ||
+      cache.epoch !== this._graphEpoch ||
+      cache.directed !== directed
+    ) {
+      cache = { epoch: this._graphEpoch, directed, graphs: new Map() };
+      this._customGraphs = cache;
+    }
+    const key = edgeTables?.length ? [...edgeTables].sort().join("\n") : "";
+    const cached = cache.graphs.get(key);
+    if (cached) return cached;
+    const graph = this._getKuzuData().then((snapshot) =>
+      edgeTables?.length
+        ? parseTablesToIgraphInput(snapshot, edgeTables, directed)
+        : parseKuzuToIgraphInput(snapshot.nodes, snapshot.edges, directed, {
+            missingWeight: 1,
+          })
+    );
+    cache.graphs.set(key, graph);
+    const graphs = cache.graphs;
+    graph.catch(() => {
+      if (graphs.get(key) === graph) graphs.delete(key);
+    });
+    return graph;
   }
 
   // ==========================================

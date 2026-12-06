@@ -1,6 +1,7 @@
 import { createGraphAlgorithm, type GraphAlgorithmResult } from "../types";
-import { ClickableNodeLabel } from "../../components/clickable-node-label";
-import { FlexibleScrollPanel } from "../../components/flexible-scroll-panel";
+import { NodeChipPanel } from "../../components/node-chip-panel";
+import { percent } from "../../components/percent";
+import { useStore } from "../../../hooks/use-store";
 import { WhatThisMeansSection } from "../../components/what-this-means-section";
 
 import { createNumberInput } from "~/features/visualizer/inputs";
@@ -36,57 +37,47 @@ export const kCore = createGraphAlgorithm<KCoreOutputData>({
 
 function KCore(props: GraphAlgorithmResult<KCoreOutputData>) {
   const { k, max_coreness, cores } = props.data;
+  const { database } = useStore();
+  const graphSize = database.graph.nodes.length;
+  const share = percent(graphSize > 0 ? cores.length / graphSize : 0);
+
+  const stats: [string, string][] = [
+    ["k", String(k)],
+    ["Max coreness", String(max_coreness)],
+    ["Nodes in core", `${cores.length.toLocaleString()} (${share} of nodes)`],
+  ];
+
   return (
     <div className="flex h-full min-h-0 flex-col gap-2">
       <div className="shrink-0 space-y-2">
         <p className="font-medium text-sm text-positive">
-        ✓ K Core Decomposition completed successfully
-      </p>
-
-      {/* Statistics */}
-      <div className="flex flex-col gap-1.5 text-sm">
-        <div className="flex items-start justify-between gap-4">
-          <span className="text-typography-secondary">K:</span>
-          <span className="min-w-0 text-right font-medium text-typography-primary break-words">{k}</span>
-        </div>
-        <div className="flex items-start justify-between gap-4">
-          <span className="text-typography-secondary">Max Coreness:</span>
-          <span className="min-w-0 text-right font-medium text-typography-primary break-words">
-            {max_coreness}
-          </span>
-        </div>
-        <div className="flex items-start justify-between gap-4">
-          <span className="text-typography-secondary">
-            Number of Nodes in Core:
-          </span>
-          <span className="min-w-0 text-right font-medium text-typography-primary break-words">
-            {cores.length}
-          </span>
-        </div>
-      </div>
-
-      {/* Nodes in 2-Core */}
-      </div>
-      <div className="flex min-h-0 flex-1 flex-col gap-3 pt-3 border-t border-t-border">
-        <h3 className="shrink-0 font-semibold">Nodes in Core</h3>
-        <FlexibleScrollPanel>
-          {cores.length > 0 ? (
-            <div className="flex flex-wrap gap-2 p-1">
-              {cores.map((core, i) => (
-                <ClickableNodeLabel
-                  key={`${i}-${core}`}
-                  label={core}
-                  variant="chip"
-                  className="max-w-96 truncate whitespace-nowrap"
-                />
-              ))}
+          ✓ K-Core Decomposition completed successfully
+        </p>
+        <div className="flex flex-wrap gap-x-6 gap-y-1 text-sm">
+          {stats.map(([name, value]) => (
+            <div key={name} className="flex min-w-0 items-baseline gap-1.5">
+              <span className="text-typography-secondary">{name}:</span>
+              <span className="min-w-0 font-medium text-typography-primary break-words">
+                {value}
+              </span>
             </div>
-          ) : (
-            <p className="text-critical font-medium p-1">
-              No nodes in the graph has degree of {k}
-            </p>
-          )}
-        </FlexibleScrollPanel>
+          ))}
+        </div>
+      </div>
+      <div className="flex min-h-0 flex-1 flex-col border-t border-t-border pt-3">
+        {cores.length > 0 ? (
+          <NodeChipPanel
+            title={`Nodes in the ${k}-core`}
+            subtitle={`${cores.length.toLocaleString()} ${cores.length === 1 ? "node" : "nodes"} · ${share} of the graph`}
+            nodes={cores}
+          />
+        ) : (
+          <p className="text-sm text-typography-secondary">
+            No {k}-core: no group of nodes has at least {k} neighbours each
+            inside the group. The largest k with a non-empty core is{" "}
+            <span className="font-medium">{max_coreness}</span>.
+          </p>
+        )}
       </div>
 
       <WhatThisMeansSection>

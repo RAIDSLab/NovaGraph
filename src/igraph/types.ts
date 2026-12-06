@@ -18,6 +18,11 @@ export type KuzuToIgraphParseResult = {
   cosmographIndex?: Int32Array;
   /** Display labels in igraph order. */
   labels?: string[];
+  /**
+   * Nodes in the store, when this parse covers only part of them (the
+   * tables a generated algorithm runs on); absent when it covers all.
+   */
+  storeNodeCount?: number;
 };
 
 type NodeId = string;

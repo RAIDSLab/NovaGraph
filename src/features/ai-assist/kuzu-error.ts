@@ -7,8 +7,8 @@ const AROUND = 40;
  * line up. Keep the error type and message, drop the echoed query, and quote
  * only the text around the reported position with the spot marked.
  *
- * `checked` is the text Kuzu parsed: the draft with "EXPLAIN " in front,
- * after the undirected rewrite, as echoed in the error when it is there.
+ * `checked` is the text Kuzu parsed (the draft, after the undirected
+ * rewrite), as echoed in the error when it is there.
  */
 export function condenseKuzuError(error: string, checked: string): string {
   const firstLine = error.split("\n")[0].trim();

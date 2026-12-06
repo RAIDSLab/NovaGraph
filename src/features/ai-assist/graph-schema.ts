@@ -60,10 +60,47 @@ export function keyLiteral(
   return quote(sample ?? fallback);
 }
 
-const columns = (table: SchemaTable, withKey: boolean) => {
+/**
+ * One stored value per text property, e.g. `{ Airline: { icao: "QFA" } }`.
+ * Shows which column holds what ("IATA code" is the key 'QF', not icao
+ * 'QFA'). Stored data: passed only when the user shares results.
+ */
+export type SampleValues = Record<string, Record<string, string>>;
+
+const MAX_SAMPLE_LENGTH = 40;
+
+/** The first non-empty text value of each node property, per table. */
+export function sampleValuesOf(
+  nodes: readonly {
+    tableName: string;
+    attributes?: Record<string, unknown>;
+  }[]
+): SampleValues {
+  const out: SampleValues = {};
+  for (const node of nodes) {
+    const table = (out[node.tableName] ??= {});
+    for (const [name, value] of Object.entries(node.attributes ?? {})) {
+      if (name in table || typeof value !== "string") continue;
+      const text = value.trim();
+      if (text && text.length <= MAX_SAMPLE_LENGTH) table[name] = text;
+    }
+  }
+  return out;
+}
+
+const columns = (
+  table: SchemaTable,
+  withKey: boolean,
+  samples?: Record<string, string>
+) => {
   const cols = Object.entries(table.properties)
     .filter(([name]) => name !== table.primaryKey)
-    .map(([name, type]) => `${name} ${String(type)}`);
+    .map(([name, type]) => {
+      const sample = samples?.[name];
+      return sample === undefined
+        ? `${name} ${String(type)}`
+        : `${name} ${String(type)} (e.g. ${quote(sample)})`;
+    });
   if (withKey) {
     cols.unshift(
       `${table.primaryKey} ${table.primaryKeyType ?? "STRING"} PRIMARY KEY`
@@ -80,12 +117,14 @@ const columns = (table: SchemaTable, withKey: boolean) => {
  */
 export function describeGraphSchema(
   graph: GraphSchemaSource,
-  sampleKeys?: SampleKeys
+  sampleKeys?: SampleKeys,
+  sampleValues?: SampleValues
 ): string {
   const lines = [
     "Node tables:",
     ...graph.nodeTables.map(
-      (table) => `- ${table.tableName}(${columns(table, true).join(", ")})`
+      (table) =>
+        `- ${table.tableName}(${columns(table, true, sampleValues?.[table.tableName]).join(", ")})`
     ),
     "",
     "Relationship tables:",
@@ -161,10 +200,20 @@ export function buildQueryExamples(
       `MATCH (a:${T} {${P}: ${a}})-[:${R}]-(n:${U}) RETURN DISTINCT n.${Q} AS neighbour`,
     ],
     [
-      "Number of neighbours per node, highest first",
-      `MATCH (a:${T})-[:${R}]-(n:${U}) RETURN a.${P} AS node, count(DISTINCT n) AS neighbours ORDER BY neighbours DESC LIMIT 10`,
+      // Named nodes, not every node: a full degree ranking of the graph is
+      // Degree Centrality (rules v25).
+      "Number of distinct neighbours of a few named nodes",
+      `MATCH (a:${T})-[:${R}]-(n:${U}) WHERE a.${P} IN [${a}, ${b}] RETURN a.${P} AS node, count(DISTINCT n) AS neighbours ORDER BY neighbours DESC`,
     ],
   ];
+  if (graph.edgeTables.length > 1) {
+    // No table in the relationship: one pattern covers every table, where
+    // small models otherwise list the tables in a UNION (rules v27).
+    examples.push([
+      "Edges of every relationship table at once (no table in the relationship)",
+      `MATCH (a:${T} {${P}: ${a}})-[r]-(n) RETURN count(r) AS edges, count(DISTINCT n) AS neighbours`,
+    ]);
+  }
   if (graph.directed) {
     examples.push([
       "Outgoing neighbours only (the graph is directed)",

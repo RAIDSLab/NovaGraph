@@ -19,10 +19,27 @@ export const MAX_SCANNED_NODES = 100_000;
 
 type Label = {
   lower: string;
+  /** Short names match only as written: "US" is a node, "us" is a word. */
+  exact: string | null;
   node: NodeLike;
   asciiStart: boolean;
   asciiEnd: boolean;
 };
+
+/** Names this short must match with the same letter case. */
+const SHORT_NAME = 3;
+
+/**
+ * Everyday English words that are also plausible node names (country and
+ * airport codes, word graphs). In free text they are almost always the
+ * word: they count only when written exactly as a node name that has
+ * capitals ("US"), and never for an all-lowercase name ("the").
+ */
+const COMMON_WORDS = new Set(
+  `a an and are as at be but by can do for from has have he her his how i if in is it its me my no not of on or our she so than that the their them then there these they this to up us was we what when where which who why will with you your all any each few more most other some such into over out about after again also only same just very own both too`.split(
+    " "
+  )
+);
 
 const labelCache = new WeakMap<readonly NodeLike[], Label[]>();
 
@@ -41,8 +58,14 @@ function labelsOf(nodes: readonly NodeLike[]): Label[] {
   for (const node of nodes) {
     const name = String(node._primaryKeyValue);
     if (name.length < 2 || isNumeric(name)) continue;
+    const lower = name.toLowerCase();
+    const common = COMMON_WORDS.has(lower);
+    // "the" as a node name is indistinguishable from the word; "US" or "IN"
+    // can still be told apart by being written in capitals.
+    if (common && name === lower) continue;
     labels.push({
-      lower: name.toLowerCase(),
+      lower,
+      exact: common || name.length <= SHORT_NAME ? name : null,
       node,
       asciiStart: ASCII_WORD.test(name[0]),
       asciiEnd: ASCII_WORD.test(name[name.length - 1]),
@@ -76,6 +99,9 @@ export function findNodeMentions(
       if (index < 0) break;
       from = index + 1;
       const end = index + label.lower.length;
+      if (label.exact !== null && text.slice(index, end) !== label.exact) {
+        continue;
+      }
       const before = haystack[index - 1];
       const after = haystack[end];
       if (label.asciiStart && before && ASCII_WORD.test(before)) continue;

@@ -10,7 +10,12 @@ import {
   type Provider,
 } from "./types";
 
-const MAX_TOKENS = 8000;
+/**
+ * Room for adaptive thinking plus the longest answer (a generated algorithm
+ * of up to 20,000 characters). Still a non-streaming request well inside the
+ * SDK's timeout.
+ */
+const MAX_TOKENS = 16000;
 
 type Sdk = typeof import("@anthropic-ai/sdk");
 
@@ -50,7 +55,11 @@ function toProviderError(sdk: Sdk, error: unknown): ProviderError {
   }
   if (error instanceof A.APIError) {
     const code = (error.status ?? 500) < 500 ? "bad-request" : "provider";
-    return new ProviderError(code, error.message);
+    return new ProviderError(
+      code,
+      `Anthropic answered ${error.status ?? "with an error"}.`,
+      error.message
+    );
   }
   return new ProviderError("provider", "Unexpected error calling Anthropic");
 }
@@ -98,7 +107,9 @@ export const anthropicProvider: Provider = {
       name: tool.name,
       description: tool.description,
       input_schema: tool.inputSchema as Anthropic.Tool["input_schema"],
-      // Tools render first and never change between requests; cache them.
+      // Tools render first. The list changes with the workspace mode and with
+      // what can be offered (a result to explain or read), so this
+      // breakpoint pays off only across questions with the same tools.
       ...(index === input.tools.length - 1
         ? { cache_control: { type: "ephemeral" as const } }
         : {}),
@@ -108,15 +119,44 @@ export const anthropicProvider: Provider = {
       (text, index) => ({
         type: "text",
         text,
-        // Only the first block (the rules pack) is stable across workspaces.
-        ...(index === 0
+        // The rules pack is stable across workspaces; the second block
+        // (workspace facts, schema, examples) across questions in one
+        // workspace. Later blocks hold situational rules and are not cached.
+        ...(index <= 1
           ? { cache_control: { type: "ephemeral" as const } }
           : {}),
       })
     );
 
     // `effort` and summarized thinking need a recent model; older ones reject
-    // them and get the same request without.
+    // them and get the same request without. Default "low": picking an
+    // algorithm is a routing decision, not deep reasoning. "none" (a request
+    // whose decisions were made already) is "low" here: thinking cannot be
+    // switched off on current models.
+    const effort =
+      input.reasoning === "none" || !input.effort || input.effort === "none"
+        ? "low"
+        : input.effort;
+    // Earlier turns come first and only grow at the end, so everything up
+    // to the message before the last is the same as in the previous
+    // question's request: the fourth breakpoint (of four) goes there.
+    const cached = input.messages.length - 2;
+    const messages: Anthropic.MessageParam[] = input.messages.map(
+      (message, index) =>
+        index === cached
+          ? {
+              role: message.role,
+              content: [
+                {
+                  type: "text",
+                  text: message.content,
+                  cache_control: { type: "ephemeral" as const },
+                },
+              ],
+            }
+          : message
+    );
+
     const request = (withEffort: boolean) =>
       client.messages.create(
         {
@@ -124,12 +164,11 @@ export const anthropicProvider: Provider = {
           max_tokens: MAX_TOKENS,
           system,
           tools,
-          messages: input.messages,
-          // Picking an algorithm is a routing decision, not deep reasoning.
+          messages,
           // The summary is what the user sees under "model reasoning".
           ...(withEffort
             ? {
-                output_config: { effort: "low" as const },
+                output_config: { effort },
                 thinking: {
                   type: "adaptive" as const,
                   display: "summarized" as const,

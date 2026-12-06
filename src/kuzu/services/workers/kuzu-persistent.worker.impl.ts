@@ -7,6 +7,7 @@
 // @ts-ignore
 import kuzu from "kuzu-wasm/sync";
 
+import { checkQueryWithConnection } from "../../helpers/check-query";
 import { capQueryRows, withTruncationNote } from "../../helpers/cap-query-rows";
 import {
   snapshotForRefresh,
@@ -271,7 +272,7 @@ function processWorkerQueryResult(result: any) {
 /**
  * Handle messages from the main thread
  */
-self.onmessage = async (e: MessageEvent<WorkerMessage>) => {
+const handleMessage = async (e: MessageEvent<WorkerMessage>) => {
   const { id, type, data } = e.data;
 
   try {
@@ -590,6 +591,17 @@ self.onmessage = async (e: MessageEvent<WorkerMessage>) => {
         } as WorkerResponse);
         break;
 
+      case "checkQuery":
+        if (!connection) {
+          throw new Error("Database not connected");
+        }
+        self.postMessage({
+          id,
+          type,
+          data: checkQueryWithConnection(connection, data.query),
+        });
+        break;
+
       case "getColumnTypes":
         if (!connection) {
           throw new Error("Database not connected");
@@ -749,6 +761,21 @@ self.onmessage = async (e: MessageEvent<WorkerMessage>) => {
       error: error instanceof Error ? error.message : String(error),
     } as WorkerResponse);
   }
+};
+
+// One message at a time. A query that awaits syncfs used to let the next
+// message mutate the filesystem mid-reconcile, and the stale snapshot then
+// deleted stored files.
+let messageChain: Promise<void> = Promise.resolve();
+self.onmessage = (event: MessageEvent<WorkerMessage>) => {
+  messageChain = messageChain
+    .then(() => handleMessage(event))
+    .then(
+      () => undefined,
+      (error) => {
+        console.error("[Worker] Message chain error:", error);
+      }
+    );
 };
 
 // Handle worker errors

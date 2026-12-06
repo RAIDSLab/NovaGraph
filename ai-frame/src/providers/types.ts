@@ -1,10 +1,30 @@
 import type {
   AiChatMessage,
+  AiEffort,
+  AiPlanLimits,
   AiErrorCode,
+  AiReasoning,
   AiToolCall,
+  AiToolChoice,
   AiToolDefinition,
   AiUsage,
 } from "../../../shared/ai-protocol";
+
+/**
+ * How hard the model thinks, chosen in the frame's settings. Each provider
+ * offers the levels it supports (`EFFORT_LEVELS` in key-store.ts); a server
+ * that rejects the level gets the request without it.
+ */
+export type Effort = AiEffort;
+
+export const EFFORTS: readonly Effort[] = [
+  "none",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+];
 
 export type Endpoint = {
   baseUrl: string;
@@ -17,6 +37,17 @@ export type ChatInput = Endpoint & {
   system: string[];
   tools: AiToolDefinition[];
   messages: AiChatMessage[];
+  /**
+   * See AiRequest's chat `toolChoice`. The OpenAI-compatible adapter sends
+   * it (retrying with "auto" if the server rejects it); the Anthropic
+   * adapter keeps "auto", since a forced tool call cannot be combined with
+   * the extended thinking it asks for.
+   */
+  toolChoice?: AiToolChoice;
+  /** See AiRequest's chat `reasoning`; it overrides `effort`. */
+  reasoning?: AiReasoning;
+  /** The user's effort setting; undefined: the adapter's default. */
+  effort?: Effort;
 };
 
 export type ChatOutput = {
@@ -27,6 +58,10 @@ export type ChatOutput = {
   usage: AiUsage | null;
   stopReason: string | null;
   toolCallCount: number;
+  /** The model's context window, when the provider reports it. */
+  contextTokens?: number | null;
+  /** Subscription plan usage, when a local CLI reports it. */
+  limits?: AiPlanLimits | null;
 };
 
 /** Reasoning can be long; the app only shows it on request. */
@@ -81,15 +116,26 @@ export interface Provider {
   listModels(endpoint: Endpoint): Promise<string[]>;
 }
 
+/**
+ * A failed provider call. `message` is fixed wording chosen here and is the
+ * only part sent to the app. `detail` is what the server said, which can
+ * quote the request or name the endpoint: it is shown in this frame's
+ * settings page ("Test connection") and never leaves the frame.
+ */
 export class ProviderError extends Error {
   constructor(
     readonly code: AiErrorCode,
-    message: string
+    message: string,
+    readonly detail: string | null = null
   ) {
     super(message);
     this.name = "ProviderError";
   }
 }
+
+/** For the settings page: the fixed message plus what the server said. */
+export const describeProviderError = (error: ProviderError) =>
+  error.detail ? `${error.message} ${error.detail}` : error.message;
 
 export function errorCodeForStatus(status: number): AiErrorCode {
   if (status === 401 || status === 403) return "auth";

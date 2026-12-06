@@ -75,9 +75,11 @@ function readNode(
   return {
     ok: false,
     note:
-      resolution.status === "none"
-        ? `No node named "${raw}" was found for ${displayName}.`
-        : `Several nodes match "${raw}" for ${displayName}; pick the one you mean.`,
+      resolution.status === "suggestion"
+        ? `No node is named "${raw}" for ${displayName}. Did you mean "${String(resolution.node._primaryKeyValue)}"? Choose it if so.`
+        : resolution.status === "none"
+          ? `No node named "${raw}" was found for ${displayName}.`
+          : `Several nodes match "${raw}" for ${displayName}; pick the one you mean.`,
   };
 }
 

@@ -28,6 +28,9 @@ export type UsageEntry = {
     | "message"
     | "explanation"
     | "plan"
+    | "custom-algorithm"
+    | "result-request"
+    | "walkthrough"
     | "error"
     | "cancelled";
   /** Algorithm id, reply kind, or error code, depending on the outcome. */
@@ -93,6 +96,10 @@ function outcomeDetail(outcome: AssistOutcome): string | null {
         : null;
     case "plan":
       return `${outcome.steps.length} steps`;
+    case "custom-algorithm":
+      return outcome.draft.manifest.output;
+    case "result-request":
+      return `result ${outcome.result}`;
     case "error":
       return null;
   }
@@ -113,6 +120,8 @@ export function buildUsageEntry(input: {
   trace: AssistTrace;
   result:
     | { outcome: AssistOutcome }
+    /** A walkthrough of an earlier draft; the draft's kind as detail. */
+    | { walkthrough: string }
     | { error: AiErrorCode | "timeout" | "not-connected" | "unknown" };
   /** Time the frame reported for a call that failed, if any. */
   failedCallMs?: number;
@@ -126,6 +135,9 @@ export function buildUsageEntry(input: {
   if ("outcome" in input.result) {
     outcome = input.result.outcome.kind;
     detail = outcomeDetail(input.result.outcome);
+  } else if ("walkthrough" in input.result) {
+    outcome = "walkthrough";
+    detail = input.result.walkthrough;
   } else {
     outcome = input.result.error === "cancelled" ? "cancelled" : "error";
     detail = input.result.error;

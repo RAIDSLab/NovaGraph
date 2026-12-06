@@ -53,7 +53,7 @@ function MissingEdgePrediction(
   const { predictedEdges } = props.data;
 
   const rowHeight = useDynamicRowHeight({
-    defaultRowHeight: 36,
+    defaultRowHeight: 44,
   });
 
   return (
@@ -138,26 +138,30 @@ function MissingEdgePredictionRowComponent({
 }: RowComponentProps<{
   predictedEdges: MissingEdgePredictionOutputData["predictedEdges"];
 }>) {
-  // Top header row
+  const rowStyle = {
+    ...style,
+    gridTemplateColumns: "3.5rem minmax(0, 1fr) minmax(0, 1fr) 7rem",
+  };
   if (index === 0) {
     return (
-      <div key={index} className="grid grid-cols-4 bg-tabdock" style={style}>
-        <span className="font-semibold text-sm px-3 py-1.5">No.</span>
-        <span className="font-semibold text-sm px-3 py-1.5">Source</span>
-        <span className="font-semibold text-sm px-3 py-1.5">Target</span>
-        <span className="font-semibold text-sm px-3 py-1.5">Probability</span>
+      <div
+        className="grid bg-tabdock text-sm font-medium text-typography-secondary"
+        style={rowStyle}
+      >
+        <span className="px-3 py-1.5 text-right">No.</span>
+        <span className="px-3 py-1.5">Source</span>
+        <span className="px-3 py-1.5">Target</span>
+        <span className="px-3 py-1.5 text-right">Probability</span>
       </div>
     );
   }
 
   const predictedEdge = predictedEdges[index - 1];
   return (
-    <div
-      key={index}
-      className="grid grid-cols-4 not-odd:bg-neutral-low/50"
-      style={style}
-    >
-      <span className="px-3 py-1.5 truncate">{index}</span>
+    <div className="grid text-base not-odd:bg-neutral-low/50" style={rowStyle}>
+      <span className="px-3 py-1.5 text-right tabular-nums text-typography-secondary">
+        {index}
+      </span>
       <ClickableNodeLabel
         label={predictedEdge.from}
         className="px-3 py-1.5 truncate"
@@ -166,7 +170,9 @@ function MissingEdgePredictionRowComponent({
         label={predictedEdge.to}
         className="px-3 py-1.5 truncate"
       />
-      <span className="px-3 py-1.5 truncate">{predictedEdge.probability}</span>
+      <span className="px-3 py-1.5 text-right tabular-nums">
+        {predictedEdge.probability}
+      </span>
     </div>
   );
 }

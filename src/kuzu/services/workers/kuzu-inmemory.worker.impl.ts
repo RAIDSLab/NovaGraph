@@ -6,6 +6,7 @@
 // @ts-ignore
 import kuzu from "kuzu-wasm/sync";
 
+import { checkQueryWithConnection } from "../../helpers/check-query";
 import { capQueryRows, withTruncationNote } from "../../helpers/cap-query-rows";
 import {
   snapshotForRefresh,
@@ -355,6 +356,17 @@ self.onmessage = async (e: MessageEvent<WorkerMessage>) => {
           id,
           type,
           data: snapshotGraphState(connection),
+        });
+        break;
+
+      case "checkQuery":
+        if (!connection) {
+          throw new Error("Database not connected");
+        }
+        self.postMessage({
+          id,
+          type,
+          data: checkQueryWithConnection(connection, data.query),
         });
         break;
 

@@ -31,7 +31,7 @@ import {
   type VisualizationResponse,
 } from "../types";
 
-import CodeOutputTabs from "./tabs";
+import { DrawerActions } from "./actions-slot";
 
 import { Button } from "~/components/ui/button";
 import { Dialog, DialogContent, DialogHeader } from "~/components/ui/dialog";
@@ -48,14 +48,9 @@ type OutputViewMode = "result" | "compare";
 const OutputTabContent = observer(function OutputTabContent({
   activeAlgorithm,
   activeResponse,
-  enableOutput,
-  showCodeTab = true,
 }: {
   activeAlgorithm: BaseGraphAlgorithm | null;
   activeResponse: VisualizationResponse | null;
-  enableOutput: boolean;
-  /** When false (non-persistent graph), hide Code tab switcher */
-  showCodeTab?: boolean;
 }) {
   const [isFullScreen, setIsFullScreen] = useState(false);
   const [viewMode, setViewMode] = useState<OutputViewMode>("result");
@@ -157,7 +152,8 @@ const OutputTabContent = observer(function OutputTabContent({
     if (!activeResponse) {
       return (
         <div className="flex h-full items-center justify-center text-typography-tertiary small-body">
-          No output to display. Run a query or algorithm to see results.
+          No results yet. Run an algorithm from the left panel, or a query in
+          the Cypher tab.
         </div>
       );
     }
@@ -323,65 +319,64 @@ const OutputTabContent = observer(function OutputTabContent({
         <div className="min-h-0 flex-1 overflow-hidden">
           <div className="h-full min-h-0">{outputContent}</div>
         </div>
-        <div className="relative z-10 mt-2 shrink-0 border-t border-border bg-gradient-to-br from-neutral-low/20 to-neutral/20 pt-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <CodeOutputTabs
-              enableOutput={enableOutput}
-              showCodeTab={showCodeTab}
-            />
-            {!!activeResponse && (
-              <div className="flex items-center gap-2">
-                {canSlice && viewMode === "result" && (
-                  <Button
-                    variant={layerSlice?.active ? "default" : "ghost"}
-                    onClick={onToggleLayerSlice}
-                    title="Preview cumulative layers from the result"
-                  >
-                    <Layers />
-                    {layerSlice?.active ? "Exit Slice" : "Layer Slice"}
-                  </Button>
-                )}
-                {viewMode === "compare" && (
-                  <Button
-                    variant={diffHighlight ? "default" : "ghost"}
-                    onClick={() => setDiffHighlight(!diffHighlight)}
-                    disabled={isBaselineStale}
-                    title={
-                      isBaselineStale
-                        ? "The graph changed after the baseline run, so a canvas diff would be misleading"
-                        : "Colour the canvas by what changed between the two runs"
-                    }
-                  >
-                    <Palette />
-                    {diffHighlight ? "Hide Diff" : "Highlight Diff"}
-                  </Button>
-                )}
-                <Button variant="ghost" onClick={() => setIsFullScreen(true)}>
-                  <Maximize2 /> Fullscreen
-                </Button>
-                {viewMode === "compare" && diffComputation ? (
-                  <Button
-                    variant="ghost"
-                    onClick={() =>
-                      exportCompareDiffCsv(
-                        diffComputation,
-                        runDisplayTitle(baseline.title, baseline.paramLabel),
-                        runDisplayTitle(
-                          activeAlgorithm?.title ?? "current",
-                          activeParamLabel
-                        )
-                      )
-                    }
-                  >
-                    <Download /> Export Diff
-                  </Button>
-                ) : (
-                  <ExportDropdownButton activeResponse={activeResponse} />
-                )}
-              </div>
+        {!!activeResponse && (
+          <DrawerActions>
+            {canSlice && viewMode === "result" && (
+              <Button
+                size="sm"
+                variant={layerSlice?.active ? "default" : "ghost"}
+                onClick={onToggleLayerSlice}
+                title="Preview cumulative layers from the result"
+              >
+                <Layers />
+                {layerSlice?.active ? "Exit slice" : "Layer slice"}
+              </Button>
             )}
-          </div>
-        </div>
+            {viewMode === "compare" && (
+              <Button
+                size="sm"
+                variant={diffHighlight ? "default" : "ghost"}
+                onClick={() => setDiffHighlight(!diffHighlight)}
+                disabled={isBaselineStale}
+                title={
+                  isBaselineStale
+                    ? "The graph changed after the baseline run, so a canvas diff would be misleading"
+                    : "Colour the canvas by what changed between the two runs"
+                }
+              >
+                <Palette />
+                {diffHighlight ? "Hide diff" : "Highlight diff"}
+              </Button>
+            )}
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => setIsFullScreen(true)}
+            >
+              <Maximize2 /> Fullscreen
+            </Button>
+            {viewMode === "compare" && diffComputation ? (
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() =>
+                  exportCompareDiffCsv(
+                    diffComputation,
+                    runDisplayTitle(baseline.title, baseline.paramLabel),
+                    runDisplayTitle(
+                      activeAlgorithm?.title ?? "current",
+                      activeParamLabel
+                    )
+                  )
+                }
+              >
+                <Download /> Export diff
+              </Button>
+            ) : (
+              <ExportDropdownButton activeResponse={activeResponse} />
+            )}
+          </DrawerActions>
+        )}
       </div>
 
       <Dialog open={isFullScreen} onOpenChange={setIsFullScreen}>

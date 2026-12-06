@@ -1,9 +1,9 @@
 import { useDynamicRowHeight, type RowComponentProps } from "react-window";
-import { ClickableNodeLabel } from "../../components/clickable-node-label";
-import { VirtualizedListPanel } from "../../components/virtualized-list-panel";
-import { WhatThisMeansSection } from "../../components/what-this-means-section";
 import { useState } from "react";
 
+import { PathTableHeader, PathTableRow } from "../../components/path-table";
+import { VirtualizedListPanel } from "../../components/virtualized-list-panel";
+import { WhatThisMeansSection } from "../../components/what-this-means-section";
 import { createGraphAlgorithm, type GraphAlgorithmResult } from "../types";
 
 import InputComponent, {
@@ -73,7 +73,7 @@ function Yen(props: GraphAlgorithmResult<YenOutputData>) {
   const { source, target, k, weighted, paths } = props.data;
 
   const rowHeight = useDynamicRowHeight({
-    defaultRowHeight: 48,
+    defaultRowHeight: 44,
   });
 
   const showWeightsInput = createSwitchInput({
@@ -93,28 +93,34 @@ function Yen(props: GraphAlgorithmResult<YenOutputData>) {
     <div className="flex h-full min-h-0 flex-col gap-2">
       <div className="shrink-0 space-y-2">
         <p className="font-medium text-sm text-positive">
-        ✓ Yen's K Shortest Path completed successfully
-      </p>
+          ✓ Yen's K Shortest Path completed successfully
+        </p>
 
-      {/* Statistics */}
-      <div className="flex flex-col gap-1.5 text-sm">
-        <div className="flex items-start justify-between gap-4">
-          <span className="text-typography-secondary">Source:</span>
-          <span className="min-w-0 text-right font-medium text-typography-primary break-words">{source}</span>
+        {/* Statistics */}
+        <div className="flex flex-wrap gap-x-6 gap-y-1 text-sm">
+          <div className="flex min-w-0 items-baseline gap-1.5">
+            <span className="text-typography-secondary">Source:</span>
+            <span className="min-w-0 font-medium text-typography-primary break-words">
+              {source}
+            </span>
+          </div>
+          <div className="flex min-w-0 items-baseline gap-1.5">
+            <span className="text-typography-secondary">Target</span>
+            <span className="min-w-0 font-medium text-typography-primary break-words">
+              {target}
+            </span>
+          </div>
+          <div className="flex min-w-0 items-baseline gap-1.5">
+            <span className="text-typography-secondary">
+              Number of Paths (K):
+            </span>
+            <span className="min-w-0 font-medium text-typography-primary break-words">
+              {k}
+            </span>
+          </div>
         </div>
-        <div className="flex items-start justify-between gap-4">
-          <span className="text-typography-secondary">Target</span>
-          <span className="min-w-0 text-right font-medium text-typography-primary break-words">{target}</span>
-        </div>
-        <div className="flex items-start justify-between gap-4">
-          <span className="text-typography-secondary">
-            Number of Paths (K):
-          </span>
-          <span className="min-w-0 text-right font-medium text-typography-primary break-words">{k}</span>
-        </div>
-      </div>
 
-      {/* Paths */}
+        {/* Paths */}
       </div>
       <div className="flex min-h-0 flex-1 flex-col gap-3 border-t border-t-border pt-3 isolate">
         <div className="flex items-center justify-between">
@@ -197,60 +203,20 @@ function YenPathRowComponent({
   showWeight: boolean;
   paths: YenOutputData["paths"];
 }>) {
-  // Top header row
   if (index === 0) {
     return (
-      <div
-        style={style}
-        className={`bg-tabdock min-w-0 grid grid-flow-col ${
-          showWeight ? "grid-cols-4" : "grid-cols-3"
-        }`}
-      >
-        <span className="font-semibold text-sm px-3 py-1.5">Rank</span>
-        <span className="font-semibold text-sm px-3 py-1.5">Hops</span>
-        {showWeight && (
-          <span className="font-semibold text-sm px-3 py-1.5">Weight</span>
-        )}
-        <span className="font-semibold text-sm px-3 py-1.5">Path</span>
-      </div>
+      <PathTableHeader style={style} first="Rank" showWeight={showWeight} />
     );
   }
 
   const path = paths[index - 1];
-
   return (
-    <div
+    <PathTableRow
       style={style}
-      className={`grid grid-flow-col ${
-        showWeight ? "grid-cols-4" : "grid-cols-3"
-      } not-odd:bg-neutral-low/50`}
-    >
-      <span className="font-semibold px-3 py-1.5">{path.num}</span>
-      <span className="font-semibold px-3 py-1.5">{path.path.length}</span>
-
-      {showWeight && (
-        <span className="font-semibold px-3 py-1.5">
-          {path.weight !== undefined ? path.weight.toFixed(2) : "—"}
-        </span>
-      )}
-
-      {/* Nodes */}
-      <span
-        className={`flex gap-1 overflow-x-auto font-semibold px-3 py-1.5 ${
-          showWeight && "col-span-2"
-        }`}
-      >
-        {path.path.map((p, i) => (
-          <div key={`${index}-${i}-${p}`} className="flex items-center">
-            <ClickableNodeLabel
-              label={p}
-              variant="chip"
-              className="text-nowrap"
-            />
-            {i < path.path.length - 1 && <span>→</span>}
-          </div>
-        ))}
-      </span>
-    </div>
+      first={path.num}
+      path={path.path}
+      weight={path.weight}
+      showWeight={showWeight}
+    />
   );
 }

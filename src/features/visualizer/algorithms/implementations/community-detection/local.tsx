@@ -11,7 +11,7 @@ export const localClusteringCoefficient =
     id: "local-clustering-coefficient",
     title: "Local Clustering Coefficient",
     description:
-      "Measures the number of triangles that pass through a node. Any nodes with a clustering coefficient of 0 are not part of any triangles.",
+      "Measures, for each node, the share of pairs of its neighbours that are connected to each other (0 to 1). A node with a coefficient of 0 is not part of any triangle. It does not measure how well connected the neighbours are to the rest of the graph; Eigenvector Centrality does.",
     ai: {
       questions: [
         "Do each node's neighbours know one another?",
@@ -34,8 +34,7 @@ export const localClusteringCoefficient =
 function LocalClusteringCoefficient(
   props: GraphAlgorithmResult<LocalClusteringCoefficientOutputData>
 ) {
-  const { global_coefficient, average_coefficient, coefficients } =
-    props.data;
+  const { global_coefficient, average_coefficient, coefficients } = props.data;
 
   const items = useMemo(
     () => coefficients.map((c) => ({ node: c.node, score: c.value })),
@@ -49,28 +48,28 @@ function LocalClusteringCoefficient(
           ✓ Local Clustering Coefficient completed successfully
         </p>
 
-        <div className="flex flex-col gap-1.5 text-sm">
-          <div className="flex items-start justify-between gap-4">
+        <div className="flex flex-wrap gap-x-6 gap-y-1 text-sm">
+          <div className="flex min-w-0 items-baseline gap-1.5">
             <span className="text-typography-secondary">
               Global Coefficient (Transitivity):
             </span>
-            <span className="min-w-0 text-right font-medium text-typography-primary break-words">
+            <span className="min-w-0 font-medium text-typography-primary break-words">
               {global_coefficient.toFixed(4)}
             </span>
           </div>
           {average_coefficient != null && (
-            <div className="flex items-start justify-between gap-4">
+            <div className="flex min-w-0 items-baseline gap-1.5">
               <span className="text-typography-secondary">
                 Average Local Coefficient:
               </span>
-              <span className="min-w-0 text-right font-medium text-typography-primary break-words">
+              <span className="min-w-0 font-medium text-typography-primary break-words">
                 {average_coefficient.toFixed(4)}
               </span>
             </div>
           )}
-          <div className="flex items-start justify-between gap-4">
+          <div className="flex min-w-0 items-baseline gap-1.5">
             <span className="text-typography-secondary">Nodes Analyzed:</span>
-            <span className="min-w-0 text-right font-medium text-typography-primary break-words">
+            <span className="min-w-0 font-medium text-typography-primary break-words">
               {props.data.totalCount ?? items.length}
             </span>
           </div>
@@ -105,8 +104,9 @@ function LocalClusteringCoefficient(
             {average_coefficient != null && (
               <>
                 {" "}
-                The <span className="font-medium">average local coefficient</span>{" "}
-                ({average_coefficient.toFixed(4)}) averages the per-node values,
+                The{" "}
+                <span className="font-medium">average local coefficient</span> (
+                {average_coefficient.toFixed(4)}) averages the per-node values,
                 counting nodes with fewer than two neighbors as 0.
               </>
             )}

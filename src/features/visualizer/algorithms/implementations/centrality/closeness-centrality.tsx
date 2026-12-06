@@ -12,7 +12,7 @@ export const closenessCentrality =
     id: "closeness-centrality",
     title: "Closeness Centrality",
     description:
-      "Measures the average shortest path between a node and all other nodes.",
+      "Measures how close a node is to all others: the inverse of its average shortest-path distance to them.",
     ai: {
       questions: [
         "Which node has the smallest average distance to all others?",
@@ -54,27 +54,27 @@ function ClosenessCentrality(
         </p>
 
         {top && (
-          <div className="flex flex-col gap-1.5 text-sm">
-            <div className="flex items-start justify-between gap-4">
+          <div className="flex flex-wrap gap-x-6 gap-y-1 text-sm">
+            <div className="flex min-w-0 items-baseline gap-1.5">
               <span className="text-typography-secondary">
                 Most Central Node:
               </span>
               <ClickableNodeLabel
                 label={top.node}
-                className="min-w-0 text-right font-medium break-words whitespace-normal"
+                className="min-w-0 font-medium break-words whitespace-normal"
               />
             </div>
-            <div className="flex items-start justify-between gap-4">
+            <div className="flex min-w-0 items-baseline gap-1.5">
               <span className="text-typography-secondary">
                 Max Centrality Score:
               </span>
-              <span className="min-w-0 text-right font-medium text-typography-primary break-words">
+              <span className="min-w-0 font-medium text-typography-primary break-words">
                 {top.score.toFixed(2)}
               </span>
             </div>
-            <div className="flex items-start justify-between gap-4">
+            <div className="flex min-w-0 items-baseline gap-1.5">
               <span className="text-typography-secondary">Nodes Analyzed:</span>
-              <span className="min-w-0 text-right font-medium text-typography-primary break-words">
+              <span className="min-w-0 font-medium text-typography-primary break-words">
                 {props.data.totalCount ?? items.length}
               </span>
             </div>

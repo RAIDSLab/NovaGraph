@@ -38,10 +38,12 @@ import type {
 } from "./algorithms/implementations";
 import type { LayerSliceState } from "./layer-slice";
 import { shouldBumpGraphRevision } from "./graph-revision";
+import { buildDemoGraphQueries, DEMO_DATABASE_NAME } from "./demo-graph";
 
 import { controller } from "~/MainController";
 import { perfTime, perfTimeAsync } from "~/lib/perf-probe";
-import { buildDemoGraphQueries, DEMO_DATABASE_NAME } from "./demo-graph";
+import type { AlgorithmDraft } from "~/features/custom-algorithms/draft-tool";
+import type { OutputKind } from "~/features/custom-algorithms/contract";
 
 export type PreviousAlgorithmRun = {
   algorithm: BaseGraphAlgorithm;
@@ -57,8 +59,30 @@ export type PreviousAlgorithmRun = {
 /** Baselines older than this are dropped, keeping the picker short. */
 export const MAX_RUN_HISTORY = 5;
 
-export type DatabaseDrawerState = {
+/** AssemblyScript algorithm the Code tab holds for review and compile. */
+export type AlgorithmEditorState = {
   code: string;
+  name: string;
+  output: OutputKind;
+  /** Present when the draft came from AI assist; cleared on manual edits of meta. */
+  ai?: {
+    turnId: string;
+    draft: AlgorithmDraft;
+    reason: string;
+  };
+};
+
+export const emptyAlgorithmEditor = (): AlgorithmEditorState => ({
+  code: "",
+  name: "",
+  output: "node-scores",
+});
+
+export type DatabaseDrawerState = {
+  /** Kuzu Cypher / CLI in the Cypher tab. */
+  cypher: string;
+  /** Custom AssemblyScript algorithm in the Code tab. */
+  algorithm: AlgorithmEditorState;
   activeAlgorithm: BaseGraphAlgorithm | null;
   activeResponse: VisualizationResponse | null;
   /** Travels with the active run into `runHistory` once it is superseded. */
@@ -82,7 +106,8 @@ export const emptyDrawerState = (): DatabaseDrawerState =>
   observable(createDrawerState(), {}, { deep: false });
 
 const createDrawerState = (): DatabaseDrawerState => ({
-  code: "",
+  cypher: "",
+  algorithm: emptyAlgorithmEditor(),
   activeAlgorithm: null,
   activeResponse: null,
   activeParamLabel: "",
@@ -102,6 +127,9 @@ export type InitializedVisualizerStore = VisualizerStore & {
  * UI graph state owner. After any graph topology change, call
  * `controller.notifyIgraphGraphChanged(snapshot?)` from this store only.
  */
+/** How a query run requested by AI assist ended. */
+export type CodeRunResult = { ok: true } | { ok: false; message: string };
+
 export default class VisualizerStore {
   // CONSTRUCTORS
   constructor() {
@@ -140,9 +168,16 @@ export default class VisualizerStore {
       setSimulationDecay: action,
       setAutoPauseOnSimulationEnd: action,
       resetGraphRenderSettings: action,
-      setCode: action,
-      codeDraftRevision: observable,
-      applyCodeDraft: action,
+      setCypher: action,
+      cypherDraftRevision: observable,
+      applyCypherDraft: action,
+      setAlgorithmCode: action,
+      setAlgorithmMeta: action,
+      algorithmDraftRevision: observable,
+      applyAlgorithmDraft: action,
+      codeRunRequest: observable.ref,
+      requestCodeRun: action,
+      takeCodeRunRequest: action,
       setActiveAlgorithm: action,
       setActiveResponse: action,
       commitAlgorithmRun: action,
@@ -202,7 +237,7 @@ export default class VisualizerStore {
           );
           // Show error notification after successfully connecting to the new database
           toast.error(
-            `数据库错误: 从 "${info.failedDatabase}" 切换到 "${info.switchedToDatabase}"`,
+            `Database error: switched from "${info.failedDatabase}" to "${info.switchedToDatabase}"`,
             {
               description: info.reason,
               duration: 7000,
@@ -227,7 +262,7 @@ export default class VisualizerStore {
         if (detail) {
           // Show error notification after successfully connecting to the new database
           toast.error(
-            `数据库错误: 从 "${detail.failedDatabase}" 切换到 "${detail.switchedToDatabase}"`,
+            `Database error: switched from "${detail.failedDatabase}" to "${detail.switchedToDatabase}"`,
             {
               description: detail.reason,
               duration: 7000,
@@ -309,7 +344,11 @@ export default class VisualizerStore {
       for (const query of buildDemoGraphQueries()) {
         const result = await this.controller.db.executeQuery(query);
         if ((result as { success?: boolean } | undefined)?.success === false) {
-          console.warn("[VisualizerStore] Demo graph seed query failed:", query, JSON.stringify((result as any).failedQueries));
+          console.warn(
+            "[VisualizerStore] Demo graph seed query failed:",
+            query,
+            JSON.stringify((result as any).failedQueries)
+          );
           return;
         }
       }
@@ -326,12 +365,21 @@ export default class VisualizerStore {
     this.database = database;
   };
 
-  setGraphState = (snapshot: GraphSnapshotState) => {
+  /**
+   * Replace the current graph with `snapshot`. `edited: false` says the
+   * graph itself did not change (a read-only query returns the same graph):
+   * the edit counter stays, so results computed before it stay current.
+   */
+  setGraphState = (
+    snapshot: GraphSnapshotState,
+    options: { edited?: boolean } = {}
+  ) => {
     this.checkInitialization();
 
     const graph = this.buildGraphFromSnapshotState({
       ...snapshot,
-      // If caller没有提供 directed，就沿用当前图的 directed，避免误把无向图重置为有向
+      // When the caller gives no direction, keep the current graph's, so an
+      // undirected graph is not reset to directed by mistake.
       directed: snapshot.directed ?? this.database?.graph.directed ?? true,
     });
 
@@ -341,7 +389,7 @@ export default class VisualizerStore {
           ...this.database,
           graph,
         };
-        this.bumpGraphRevision();
+        if (options.edited !== false) this.bumpGraphRevision();
       })
     );
 
@@ -394,7 +442,30 @@ export default class VisualizerStore {
     });
   };
 
+  /**
+   * Asked before the current workspace is left (switch, import, delete).
+   * AI assist registers it so a question about this workspace is not
+   * silently cut off; without it, leaving is always allowed.
+   */
+  private leaveGuard: (() => Promise<boolean>) | null = null;
+
+  setLeaveGuard = (guard: (() => Promise<boolean>) | null) => {
+    this.leaveGuard = guard;
+  };
+
+  /** Told after a workspace is deleted (AI assist deletes its conversations). */
+  private databaseDeleted: ((name: string) => void) | null = null;
+
+  setDatabaseDeletedHandler = (handler: ((name: string) => void) | null) => {
+    this.databaseDeleted = handler;
+  };
+
+  /** True when the current workspace may be left now. */
+  confirmLeave = async (): Promise<boolean> =>
+    this.leaveGuard ? this.leaveGuard() : true;
+
   switchDatabase = async (name: string) => {
+    if (name !== this.database?.name && !(await this.confirmLeave())) return;
     await perfTimeAsync("kuzu.connect", () =>
       this.controller.db.connectToDatabase(name)
     );
@@ -512,8 +583,10 @@ export default class VisualizerStore {
 
   deleteDatabase = async (name: string) => {
     this.checkInitialization();
+    if (name === this.database?.name && !(await this.confirmLeave())) return;
 
     await this.controller.db.deleteDatabase(name);
+    this.databaseDeleted?.(name);
 
     // Refresh database list after deletion
     await this.refreshDatabaseList();
@@ -592,21 +665,89 @@ export default class VisualizerStore {
     this.autoPauseOnSimulationEnd = d.autoPauseOnSimulationEnd;
   };
 
-  setCode = (code: string) => {
+  setCypher = (cypher: string) => {
     if (this.database == null) return;
-    this.databaseDrawerStateMap[this.database.name].code = code;
+    this.databaseDrawerStateMap[this.database.name].cypher = cypher;
   };
 
-  /** Bumped by `applyCodeDraft` so the drawer can bring the editor forward. */
-  codeDraftRevision = 0;
+  /** Bumped by `applyCypherDraft` so the drawer can bring the Cypher tab forward. */
+  cypherDraftRevision = 0;
 
   /**
    * Put a query written outside the editor (AI assist) into it and ask the
    * drawer to show it. The query is not run.
    */
-  applyCodeDraft = (code: string) => {
-    this.setCode(code);
-    this.codeDraftRevision += 1;
+  applyCypherDraft = (cypher: string) => {
+    this.setCypher(cypher);
+    this.cypherDraftRevision += 1;
+  };
+
+  setAlgorithmCode = (code: string) => {
+    if (this.database == null) return;
+    this.databaseDrawerStateMap[this.database.name].algorithm = {
+      ...this.databaseDrawerStateMap[this.database.name].algorithm,
+      code,
+    };
+  };
+
+  setAlgorithmMeta = (meta: { name?: string; output?: OutputKind }) => {
+    if (this.database == null) return;
+    const current = this.databaseDrawerStateMap[this.database.name].algorithm;
+    this.databaseDrawerStateMap[this.database.name].algorithm = {
+      ...current,
+      ...(meta.name !== undefined ? { name: meta.name } : {}),
+      ...(meta.output !== undefined ? { output: meta.output } : {}),
+    };
+  };
+
+  /** Bumped by `applyAlgorithmDraft` so the drawer can bring the Code tab forward. */
+  algorithmDraftRevision = 0;
+
+  /**
+   * Put an algorithm written outside the editor (AI assist) into the Code tab.
+   * It is not compiled or run.
+   */
+  applyAlgorithmDraft = (
+    draft: AlgorithmDraft,
+    turnId: string,
+    reason = ""
+  ) => {
+    if (this.database == null) return;
+    this.databaseDrawerStateMap[this.database.name].algorithm = {
+      code: draft.code,
+      name: draft.manifest.name,
+      output: draft.manifest.output,
+      ai: {
+        turnId,
+        draft,
+        reason: reason || draft.reason || draft.explanation || "",
+      },
+    };
+    this.algorithmDraftRevision += 1;
+  };
+
+  /**
+   * A query to run as the editor's Run button does: a step of a plan the
+   * user approved in AI assist. The drawer carries it out and reports back.
+   */
+  codeRunRequest: {
+    id: number;
+    query: string;
+    done: (result: CodeRunResult) => void;
+  } | null = null;
+  private codeRunCount = 0;
+
+  requestCodeRun = (query: string): Promise<CodeRunResult> =>
+    new Promise((done) => {
+      this.setCypher(query);
+      this.codeRunRequest = { id: ++this.codeRunCount, query, done };
+    });
+
+  /** The drawer takes the request it is about to run. */
+  takeCodeRunRequest = () => {
+    const request = this.codeRunRequest;
+    this.codeRunRequest = null;
+    return request;
   };
 
   setActiveAlgorithm = (activeAlgorithm: BaseGraphAlgorithm | null) => {

@@ -7,6 +7,11 @@ export type NodeLike = {
 export type NodeResolution =
   | { status: "unique"; node: NodeLike }
   | { status: "ambiguous"; count: number }
+  /**
+   * No node has this name, but exactly one contains it ("Bob" → "Bobby").
+   * Offered to the user as a suggestion, never filled in.
+   */
+  | { status: "suggestion"; node: NodeLike }
   | { status: "none" };
 
 /** `Alice (Person)` → name `alice`, table `person`; plain names have no table. */
@@ -20,9 +25,10 @@ function parseName(raw: string) {
 
 /**
  * Find the node a user meant by name. Runs locally against the loaded graph,
- * so node data never has to be part of a prompt. An exact name wins; a name
- * that only matches as a substring counts when it matches exactly one node.
- * Anything ambiguous is left for the user to pick.
+ * so node data never has to be part of a prompt. Only an exact name (any
+ * case) counts; a name found inside exactly one node's name comes back as a
+ * suggestion for the user, since guessing would put a node in the dialog
+ * that the user did not name. Anything ambiguous is left for the user.
  */
 export function resolveNodeByName(
   raw: string,
@@ -42,8 +48,9 @@ export function resolveNodeByName(
     }
   }
 
-  const matches = exact.length > 0 ? exact : partial;
-  if (matches.length === 1) return { status: "unique", node: matches[0] };
-  if (matches.length === 0) return { status: "none" };
-  return { status: "ambiguous", count: matches.length };
+  if (exact.length === 1) return { status: "unique", node: exact[0] };
+  if (exact.length > 1) return { status: "ambiguous", count: exact.length };
+  if (partial.length === 1) return { status: "suggestion", node: partial[0] };
+  if (partial.length > 1) return { status: "ambiguous", count: partial.length };
+  return { status: "none" };
 }

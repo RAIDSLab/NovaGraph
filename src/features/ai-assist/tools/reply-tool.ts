@@ -2,7 +2,12 @@ import type { AiToolDefinition } from "../../../../shared/ai-protocol";
 
 export const REPLY_TOOL_NAME = "reply_to_user";
 
-export const REPLY_KINDS = ["clarify", "out_of_scope", "cannot_do"] as const;
+export const REPLY_KINDS = [
+  "clarify",
+  "answer",
+  "out_of_scope",
+  "cannot_do",
+] as const;
 export type ReplyKind = (typeof REPLY_KINDS)[number];
 
 /** What kind of answer a clarifying question expects. */
@@ -27,7 +32,7 @@ export type Reply = {
 export const replyTool: AiToolDefinition = {
   name: REPLY_TOOL_NAME,
   description:
-    "Answer the user without proposing an action: ask one clarifying question, say the request is outside what NovaGraph can do, or explain why it cannot be done.",
+    "Answer the user without proposing an action: ask one clarifying question, answer a question about what was already done in this conversation, say the request is outside what NovaGraph can do, or explain why it cannot be done.",
   inputSchema: {
     type: "object",
     properties: {
@@ -35,19 +40,19 @@ export const replyTool: AiToolDefinition = {
         type: "string",
         enum: [...REPLY_KINDS],
         description:
-          "clarify: you need one detail from the user. out_of_scope: the request is not about analysing this graph. cannot_do: it is about the graph but no tool can do it (for example, changing data).",
+          "clarify: you need one detail from the user. answer: the user asks about something already done in this conversation (why a draft is written so, what a part does, why one algorithm and not another) and asks for nothing new. out_of_scope: the request is not about analysing this graph. cannot_do: it is about the graph but no tool can do it (for example, changing data).",
       },
       message: {
         type: "string",
         description:
-          "One or two short sentences to show the user, in the user's language",
+          "One or two short sentences in English to show the user; up to five for kind answer",
       },
       options: {
         type: "array",
         items: { type: "string" },
         maxItems: MAX_REPLY_OPTIONS,
         description:
-          "For clarify: 2 to 4 short answers the user can pick, each one a complete reply in the user's language. Omit when the answer is a node name or free text.",
+          "For clarify: 2 to 4 short answers the user can pick, each one a complete reply in English. Omit when the answer is a node name or free text.",
       },
       needs: {
         type: "string",

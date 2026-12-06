@@ -14,7 +14,6 @@ export default [
       "**/node_modules/**",
       "dist/**",
       "build/**",
-      ".ai-e2e/**",
       ".react-router/**",
       "**/graph.js",
       "**/graph.d.ts",
@@ -78,7 +77,7 @@ export default [
           devDependencies: [
             "**/*.test.tsx",
             "**/*.test.ts",
-            "dev/ai-e2e/**/*.ts",
+            "dev/**/*.ts",
           ],
         },
       ],

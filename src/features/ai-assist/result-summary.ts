@@ -1,15 +1,17 @@
 import {
+  createAlgorithmReader,
+  createRowReader,
+  rankedOrder,
+  readableParts,
+  type ResultReader,
+  type SortedLists,
+} from "./result-reader";
+
+import {
   parseQueryRows,
   stringifyQueryValue,
   type ClassifiedCell,
 } from "~/features/visualizer/queries/parse-query-rows";
-
-import {
-  createAlgorithmReader,
-  createRowReader,
-  readableParts,
-  type ResultReader,
-} from "./result-reader";
 
 /**
  * A result in the form it is sent to the model: plain text, bounded in size.
@@ -20,9 +22,21 @@ export type ResultSummary = {
   kind: "algorithm" | "query";
   /** "Page Rank (Damping 0.85)", or the query text. */
   title: string;
+  /**
+   * What produced it, without parameters or query text, which can name
+   * nodes: "Page Rank". Safe to show the model when sharing is off.
+   */
+  name: string;
   text: string;
   /** True when lists were cut to fit. */
   shortened: boolean;
+  /** The result came from a generated custom algorithm. */
+  unverified?: true;
+  /**
+   * The graph was edited after the result was computed. Set on the copy sent
+   * with a question, never on the kept card: it depends on when it is asked.
+   */
+  outdated?: true;
   /**
    * Reads the parts the card leaves out (`read_result`). Present when the
    * card is shortened; holds the result's lists, so only recent results keep
@@ -52,6 +66,9 @@ function readHint(parts: { name: string; size: number }[]): string {
 
 /** Keys that hold per-node arrays for rendering, not results to read. */
 const SKIP_KEYS = new Set([
+  // DFS tree links: only the tree view reads them; subtrees carry the content.
+  "treeNodes",
+  "treeParents",
   "scores",
   "membership",
   "colorMap",
@@ -90,7 +107,7 @@ function rankKey(items: unknown[]): string | null {
 const round = (value: number) =>
   Number.isInteger(value) ? value : Number(value.toPrecision(4));
 
-type Budget = { limit: number; shortened: boolean };
+type Budget = { limit: number; shortened: boolean; sorted: SortedLists };
 
 function compact(value: unknown, budget: Budget, depth: number): unknown {
   if (ArrayBuffer.isView(value)) return undefined;
@@ -104,13 +121,7 @@ function compact(value: unknown, budget: Budget, depth: number): unknown {
   if (Array.isArray(value)) {
     const key = rankKey(value);
     // Ranked lists are sent highest first, so a cut keeps what matters.
-    const ordered = key
-      ? [...value].sort(
-          (a, b) =>
-            Number((b as Record<string, unknown>)[key]) -
-            Number((a as Record<string, unknown>)[key])
-        )
-      : value;
+    const ordered = rankedOrder(value, budget.sorted);
     const limit = depth === 0 ? budget.limit : NESTED_LIMIT;
     const kept = ordered
       .slice(0, limit)
@@ -216,10 +227,13 @@ export function summarizeAlgorithmResult(
 ): ResultSummary {
   const record = isRecord(data) ? data : { value: data };
   const heading = paramLabel ? `${title} (${paramLabel})` : title;
+  // Shared by every attempt below and by the reader: each list is sorted
+  // once, and the statistics do not depend on the item limit.
+  const sorted: SortedLists = new WeakMap();
+  const stats = statistics(record);
   for (const limit of ITEM_LIMITS) {
-    const budget: Budget = { limit, shortened: false };
+    const budget: Budget = { limit, shortened: false, sorted };
     const body = JSON.stringify(compact(record, budget, 0));
-    const stats = statistics(record);
     const draft = [
       `Algorithm: ${heading}`,
       ...(stats.length
@@ -230,10 +244,10 @@ export function summarizeAlgorithmResult(
     ].join("\n");
     if (draft.length <= MAX_RESULT_CHARS || limit === ITEM_LIMITS.at(-1)) {
       const shortened = budget.shortened || draft.length > MAX_RESULT_CHARS;
-      const read = shortened ? createAlgorithmReader(record) : null;
+      const read = shortened ? createAlgorithmReader(record, sorted) : null;
       const hint = read
         ? readHint(
-            readableParts(record).map((part) => ({
+            readableParts(record, sorted).map((part) => ({
               name: part.name,
               size: part.entries.length,
             }))
@@ -244,8 +258,12 @@ export function summarizeAlgorithmResult(
       return {
         kind: "algorithm",
         title: heading,
+        name: title,
         text,
         shortened,
+        ...(isRecord(record.custom) && record.custom.verified === false
+          ? { unverified: true as const }
+          : {}),
         ...(read ? { read } : {}),
       };
     }
@@ -261,6 +279,8 @@ function cellText(cell: ClassifiedCell): string {
       return `[${cell.relLabel} ${stringifyQueryValue(cell.raw)}]`;
     case "scalar":
       return stringifyQueryValue(cell.value);
+    // Paths and node lists read as before: their raw value.
+    case "nodes":
     case "json":
       return stringifyQueryValue(cell.value);
   }
@@ -322,6 +342,7 @@ export function summarizeQueryResult(
       return {
         kind: "query",
         title,
+        name: "Query",
         text: [text.slice(0, room), ...(hint ? [hint] : [])].join("\n"),
         shortened,
         ...(read ? { read } : {}),

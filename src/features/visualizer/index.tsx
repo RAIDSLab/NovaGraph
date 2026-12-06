@@ -13,7 +13,11 @@ import BenchmarkTimingOverlay from "./benchmark-timing-overlay";
 import { ProductTour, VisualizerUiProvider } from "./user-guide";
 import ALL_ALGORITHMS from "./algorithms/implementations";
 
-import { AiFrameHost } from "~/features/ai-assist";
+import {
+  AiFrameHost,
+  isAiAssistAvailable,
+  LeaveWorkspaceDialog,
+} from "~/features/ai-assist";
 import { isBenchmarkTimingEnabled } from "~/igraph/benchmark-timing";
 import { perfExpose } from "~/lib/perf-probe";
 
@@ -57,6 +61,7 @@ const Visualizer = observer(() => {
         </div>
         <ProductTour />
         <AiFrameHost />
+        {isAiAssistAvailable() && <LeaveWorkspaceDialog />}
       </VisualizerUiProvider>
     </StoreProvider>
   );

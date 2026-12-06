@@ -1,4 +1,4 @@
-import { cloneElement, useMemo, useState } from "react";
+import { cloneElement, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 
 import type { GraphNode } from "../types";
@@ -90,6 +90,17 @@ export type InputDialogPrefill = {
   /** Shown first, as a caution: the algorithm does not suit this graph. */
   warnings?: string[];
   onClose: () => void;
+  /**
+   * Run as soon as every input is valid, without waiting for the user (a
+   * step of a plan the user approved in AI assist).
+   */
+  autoRun?: boolean;
+  /** `autoRun` could not start: some input still needs the user. */
+  onNeedsInput?: () => void;
+  /** A run started from this dialog ended: null, or the error message. */
+  onFinished?: (error: string | null) => void;
+  /** The dialog was closed without running. */
+  onCancel?: () => void;
 };
 
 /** Proposed values replace the inputs' defaults, so each input validates them as its own. */
@@ -141,9 +152,14 @@ export default function InputDialog({
     createEmptyInputResults(inputs)
   );
 
+  // Set while a run closes the dialog, so closing is not taken as cancel.
+  const submitting = useRef(false);
   const setOpen = (next: boolean) => {
     setOpenState(next);
-    if (!next) prefill?.onClose();
+    if (!next) {
+      if (!submitting.current) prefill?.onCancel?.();
+      prefill?.onClose();
+    }
   };
 
   // Memoised values
@@ -154,6 +170,7 @@ export default function InputDialog({
 
   const handleSubmit = () => {
     if (!controller) return;
+    const finished = prefill?.onFinished;
 
     // Don't run when there's no nodes
     if (nodes.length === 0) {
@@ -162,7 +179,9 @@ export default function InputDialog({
       );
     }
 
+    submitting.current = true;
     setOpen(false);
+    submitting.current = false;
     setInputResults(createEmptyInputResults(algorithm.inputs));
     startLoading("Running Algorithm");
     const runId = `algo-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -197,6 +216,7 @@ export default function InputDialog({
           })
         );
         await renderDonePromise;
+        finished?.(null);
 
         const igraphTiming =
           controller.getAlgorithm()?.getLastBenchmarkTiming?.() ??
@@ -246,6 +266,7 @@ export default function InputDialog({
         toast.error(
           String(err) ?? "An unexpected error occurred. Please try again later."
         );
+        finished?.(String(err));
       } finally {
         stopLoading();
         window.dispatchEvent(
@@ -256,6 +277,25 @@ export default function InputDialog({
       }
     })();
   };
+
+  // A plan step: run once every input is valid. If an input still needs
+  // the user shortly after opening, hand over to them instead.
+  const autoDecided = useRef(false);
+  useEffect(() => {
+    if (!prefill?.autoRun || autoDecided.current || !open) return;
+    if (isReadyToSubmit) {
+      autoDecided.current = true;
+      handleSubmit();
+      return;
+    }
+    const timer = setTimeout(() => {
+      if (autoDecided.current) return;
+      autoDecided.current = true;
+      prefill.onNeedsInput?.();
+    }, 400);
+    return () => clearTimeout(timer);
+    // handleSubmit reads the current inputs; it is not a trigger.
+  }, [prefill, isReadyToSubmit, open]);
 
   const menuButton = (
     <SidebarMenuButton

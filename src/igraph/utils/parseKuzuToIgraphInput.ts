@@ -12,8 +12,16 @@ import type { GraphEdge, GraphNode } from "~/features/visualizer/types";
 export function parseKuzuToIgraphInput(
   nodes: GraphNode[],
   edges: GraphEdge[],
-  directed: boolean
+  directed: boolean,
+  options: {
+    /**
+     * Weight of an edge without a numeric `weight` once some edge has one.
+     * igraph's own runs keep 0; generated algorithms are told 1.0.
+     */
+    missingWeight?: number;
+  } = {}
 ): KuzuToIgraphParseResult {
+  const missingWeight = options.missingWeight ?? 0;
   if (nodes.length > 0x80000000) {
     throw new Error(
       "Vertex ID exceeds 32-bit signed range expected by igraph 32 bit (WASM)."
@@ -78,11 +86,14 @@ export function parseKuzuToIgraphInput(
           numVal !== null &&
           Number.isFinite(numVal)
         ) {
-          if (!weight) weight = new Float64Array(E); // default zeros
+          if (!weight) {
+            weight = new Float64Array(E);
+            if (missingWeight !== 0) weight.fill(missingWeight);
+          }
           weight[i] = numVal;
         } else {
           nonNumericWeights.note(
-            `[KuzuToIgraphParsing] Non-numeric weight at edge ${i} (${e.source} -> ${e.target}); treated as 0.`
+            `[KuzuToIgraphParsing] Non-numeric weight at edge ${i} (${e.source} -> ${e.target}); treated as ${missingWeight}.`
           );
         }
       }
@@ -91,7 +102,7 @@ export function parseKuzuToIgraphInput(
 
   nonNumericWeights.finish(
     (total) =>
-      `[KuzuToIgraphParsing] ${total} non-numeric weights were treated as 0.`
+      `[KuzuToIgraphParsing] ${total} non-numeric weights were treated as ${missingWeight}.`
   );
 
   // Make sure all declared nodes get an ID
@@ -129,6 +140,62 @@ export function parseKuzuToIgraphInput(
     nodesMap,
     cosmographIndex,
     labels,
+  };
+}
+
+/**
+ * The part of the graph made of some relationship tables: their edges, and
+ * every node of the node tables they connect (isolated ones included). Node
+ * i is igraph vertex i of this part; `cosmographIndex` still points into the
+ * full store, whose size is `storeNodeCount`. Edges without a weight count
+ * 1.0 here, as generated algorithms are told.
+ */
+export function parseTablesToIgraphInput(
+  snapshot: {
+    nodes: GraphNode[];
+    edges: GraphEdge[];
+    edgeTables: readonly {
+      tableName: string;
+      sourceTableName: string;
+      targetTableName: string;
+    }[];
+  },
+  edgeTables: readonly string[],
+  directed: boolean
+): KuzuToIgraphParseResult {
+  const chosen = new Set(edgeTables);
+  const nodeTables = new Set<string>();
+  for (const table of snapshot.edgeTables) {
+    if (!chosen.has(table.tableName)) continue;
+    nodeTables.add(table.sourceTableName);
+    nodeTables.add(table.targetTableName);
+  }
+  const edges = snapshot.edges.filter((edge) => chosen.has(edge.tableName));
+  // A table with several FROM/TO pairs may connect more tables than the
+  // schema's one pair names: keep every endpoint too.
+  const endpoints = new Set<string>();
+  for (const edge of edges) {
+    endpoints.add(edge.source);
+    endpoints.add(edge.target);
+  }
+  const nodes = snapshot.nodes.filter(
+    (node) => nodeTables.has(node.tableName) || endpoints.has(node.id)
+  );
+  const parsed = parseKuzuToIgraphInput(nodes, edges, directed, {
+    missingWeight: 1,
+  });
+  const storeIndex = new Map<string, number>();
+  snapshot.nodes.forEach((node, index) => {
+    if (!storeIndex.has(node.id)) storeIndex.set(node.id, index);
+  });
+  const cosmographIndex = new Int32Array(parsed.IgraphInput.nodes);
+  for (const [id, vertex] of parsed.KuzuToIgraphMap) {
+    cosmographIndex[vertex] = storeIndex.get(id) ?? -1;
+  }
+  return {
+    ...parsed,
+    cosmographIndex,
+    storeNodeCount: snapshot.nodes.length,
   };
 }
 

@@ -6,34 +6,50 @@
  *   system[1]  <workspace> … </workspace>
  *              <graph_schema> … </graph_schema>     (only when queries are on)
  *              <query_examples> … </query_examples> (same; built from this schema)
- *   user       <conversation> … </conversation>    (recent turns, if any)
- *              <focus> … </focus>                  (nodes the conversation is about)
+ *   user       <earlier_question> … </earlier_question>   one pair per earlier
+ *   assistant  what was done then, in words             turn, oldest first
+ *   …          (the fitted conversation; append-only, so it caches)
+ *   user       <focus> … </focus>                  (nodes the conversation is about)
  *              <earlier_results> … </earlier_results> (results only)
  *              <latest_result> … </latest_result>  (results only)
+ *              <available_results> … </available_results> (sharing off: numbers and kinds)
  *              <relevant_examples> … </relevant_examples> (queries closest to this question)
+ *              <explanation> … </explanation>      (a follow-up on an explained draft)
  *              <question> … </question>
- *              plus <previous_draft> / <kuzu_error> / <task> on a repair
+ *              plus <previous_draft> / <problem> / <task> on a repair,
+ *              <read_result> / <task> after a read, and
+ *              <routing_check> / <task> after the routing check
  *
  * The rules pack describes these tags to the model, so change both together
  * and bump PROMPT_FORMAT_VERSION.
  */
 
-export const PROMPT_FORMAT_VERSION = 5;
+export const PROMPT_FORMAT_VERSION = 14;
 
 const TAGS = [
   "workspace",
   "conversation",
+  "earlier_question",
+  "explanation",
   "latest_result",
   "earlier_results",
+  "available_results",
   "focus",
   "query_examples",
   "relevant_examples",
   "graph_schema",
   "question",
   "previous_draft",
-  "kuzu_error",
+  "problem",
   "task",
   "read_result",
+  "routing_check",
+  // The generated-algorithm prompt's own sections.
+  "graph",
+  "previous_code",
+  "previous_manifest",
+  "problems",
+  "algorithm_spec",
 ] as const;
 
 const TAG_PATTERN = new RegExp(`<(/?)(${TAGS.join("|")})>`, "gi");
@@ -88,27 +104,84 @@ export function contextBlock(
   ].join("\n\n");
 }
 
-/** One earlier turn: what the user said and what the assistant did. */
-export type HistoryTurn = { question: string; summary: string };
-
-/** How many earlier turns are sent. Older ones are dropped. */
-export const HISTORY_TURNS = 3;
+/**
+ * One earlier turn: what the user said and what the assistant did, as one
+ * line (`summary`) and in full (`detail`: the whole query, parameters,
+ * plan or reply). Which one is sent depends on what fits the context
+ * window; see context-window.ts.
+ */
+export type HistoryTurn = {
+  question: string;
+  summary: string;
+  detail?: string;
+};
 
 const oneLine = (text: string) =>
   escapeSection(text).replace(/\s+/g, " ").trim();
 
+/** Multi-line text kept as lines, indented under its speaker. */
+const block = (text: string) =>
+  escapeSection(text)
+    .trim()
+    .split("\n")
+    .map((line, index) => (index === 0 ? line : `  ${line}`))
+    .join("\n");
+
+/**
+ * The conversation so far as messages of their own, oldest first: each
+ * turn is the user's words, then what the assistant did, in words (it
+ * answered with a tool call then; the rules say to do so again). Placed
+ * before the question's message, they only grow at the end, so a provider
+ * caches them from one question to the next. `omitted` older turns did
+ * not fit the context window.
+ */
+export function historyMessages(
+  history: readonly HistoryTurn[],
+  omitted = 0
+): { role: "user" | "assistant"; content: string }[] {
+  return history.flatMap((turn, index) => [
+    {
+      role: "user" as const,
+      content: [
+        index === 0 && omitted > 0
+          ? `(${omitted} earlier turn${omitted === 1 ? "" : "s"} left out to fit the context window)`
+          : null,
+        section("earlier_question", escapeSection(turn.question)),
+      ]
+        .filter((part): part is string => part !== null)
+        .join("\n\n"),
+    },
+    {
+      role: "assistant" as const,
+      content: turn.detail
+        ? escapeSection(turn.detail).trim()
+        : oneLine(turn.summary),
+    },
+  ]);
+}
+
+/**
+ * The conversation so far as one section, oldest first, for prompts that
+ * are not a question to the assistant (an explanation, writing a custom
+ * algorithm's code). `omitted` older turns did not fit.
+ */
 export function conversationSection(
-  history: readonly HistoryTurn[]
+  history: readonly HistoryTurn[],
+  omitted = 0
 ): string | null {
-  const turns = history.slice(-HISTORY_TURNS);
-  if (turns.length === 0) return null;
+  if (history.length === 0 && omitted === 0) return null;
   return section(
     "conversation",
-    turns
-      .map(
+    [
+      omitted > 0
+        ? `(${omitted} earlier turn${omitted === 1 ? "" : "s"} left out to fit the context window)`
+        : null,
+      ...history.map(
         (turn) =>
-          `user: ${oneLine(turn.question)}\nassistant: ${oneLine(turn.summary)}`
-      )
+          `user: ${oneLine(turn.question)}\nassistant: ${turn.detail ? block(turn.detail) : oneLine(turn.summary)}`
+      ),
+    ]
+      .filter((part): part is string => part !== null)
       .join("\n\n")
   );
 }
@@ -117,7 +190,17 @@ export function conversationSection(
 export type FocusNode = { name: string; table: string };
 
 /** An earlier result, cut to its first lines. */
-export type EarlierResult = { label: string; brief: string };
+export type EarlierResult = {
+  label: string;
+  brief: string;
+  unverified?: true;
+  /** Computed before the graph was last edited. */
+  outdated?: true;
+};
+
+/** The line an outdated result starts with, in every section that holds one. */
+export const OUTDATED_LINE =
+  "outdated: yes (computed before the graph was last edited; it describes the graph as it was then, not the current graph)";
 
 /**
  * Everything that varies per question besides the question itself. Results
@@ -126,11 +209,20 @@ export type EarlierResult = { label: string; brief: string };
  */
 export type MessageContext = {
   history?: readonly HistoryTurn[];
+  /** Older turns left out of `history` to fit the context window. */
+  historyOmitted?: number;
   focus?: readonly FocusNode[];
   earlierResults?: readonly EarlierResult[];
-  result?: { text: string } | null;
+  result?: { text: string; outdated?: true } | null;
+  /**
+   * With sharing off: labels of the results the user could send ("Result 2:
+   * Page Rank (algorithm)"). Never their contents.
+   */
+  availableResults?: readonly string[];
   /** Worked queries picked for this question's pattern; see query-patterns. */
   relevantExamples?: string | null;
+  /** An explanation of an earlier draft the user is following up on. */
+  explanation?: string | null;
 };
 
 /**
@@ -162,7 +254,7 @@ export function earlierResultsSection(results: readonly EarlierResult[] = []) {
     results
       .map(
         (result) =>
-          `- ${oneLine(result.label)}\n${escapeSection(result.brief).trim()}`
+          `- ${oneLine(result.label)}\n${result.outdated ? `${OUTDATED_LINE}\n` : ""}${escapeSection(result.brief).trim()}`
       )
       .join("\n\n")
   );
@@ -190,8 +282,15 @@ export function readResultMessage(text: string, readsLeft: number): string {
   ].join("\n\n");
 }
 
-export function resultSection(result: { text: string } | null | undefined) {
-  return result ? section("latest_result", escapeSection(result.text)) : null;
+export function resultSection(
+  result: { text: string; outdated?: true } | null | undefined
+) {
+  if (!result) return null;
+  const text = escapeSection(result.text);
+  return section(
+    "latest_result",
+    result.outdated ? `${OUTDATED_LINE}\n${text}` : text
+  );
 }
 
 export function questionMessage(
@@ -199,12 +298,23 @@ export function questionMessage(
   context: MessageContext = {}
 ): string {
   return [
-    conversationSection(context.history ?? []),
+    conversationSection(context.history ?? [], context.historyOmitted),
     focusSection(context.focus),
     earlierResultsSection(context.earlierResults),
     resultSection(context.result),
+    context.availableResults?.length
+      ? section(
+          "available_results",
+          context.availableResults
+            .map((label) => `- ${oneLine(label)}`)
+            .join("\n")
+        )
+      : null,
     context.relevantExamples
       ? section("relevant_examples", context.relevantExamples)
+      : null,
+    context.explanation
+      ? section("explanation", escapeSection(context.explanation))
       : null,
     section("question", escapeSection(question)),
   ]
@@ -221,10 +331,34 @@ export function repairMessage(
   return [
     questionMessage(question, context),
     section("previous_draft", escapeSection(draft)),
-    section("kuzu_error", escapeSection(error)),
+    section("problem", escapeSection(error)),
     section(
       "task",
       "The previous draft was rejected for the reason above. Call draft_cypher again with a corrected query."
     ),
   ].join("\n\n");
+}
+
+/** A tool call echoed as the assistant message before a follow-up. */
+export function toolCallMessage(name: string, input: unknown): string {
+  return `${name} ${JSON.stringify(input ?? {})}`;
+}
+
+/**
+ * Sent when the local routing check finds that the chosen tool likely has a
+ * better fit (see routing-check.ts). The model may keep its choice.
+ */
+export function routingCheckMessage(note: string): string {
+  return [
+    section("routing_check", escapeSection(note)),
+    section(
+      "task",
+      "Answer the <question> above with one tool call, taking this check into account."
+    ),
+  ].join("\n\n");
+}
+
+/** A follow-up that only restates what to do. */
+export function taskMessage(text: string): string {
+  return section("task", text);
 }

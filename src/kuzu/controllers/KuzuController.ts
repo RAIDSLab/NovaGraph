@@ -5,6 +5,8 @@ import KuzuPersistentSync from "../services/KuzuPersistentSync";
 import KuzuPersistentAsync, {
   type DatabaseMetadata,
 } from "../services/KuzuPersistentAsync";
+import type { QueryCheck } from "../helpers/check-query";
+import { readPatternsAsUndirected } from "../helpers/undirected-cypher";
 
 import type { EdgeSchema, GraphNode } from "~/features/visualizer/types";
 import type { CompositeType } from "~/kuzu/types/KuzuDBTypes";
@@ -129,23 +131,20 @@ function normalizeMode(mode: string): "sync" | "async" {
 
 /**
  * Helper to provide "direction-agnostic" CLI experience for undirected graphs.
- * For undirected databases, any directional edge pattern in the CLI query, e.g.:
+ * For undirected databases, directed read patterns in the CLI query, e.g.:
  *   MATCH (a)-[e:Friend]->(b) RETURN a, e, b;
- *   MATCH (a)<-[e:Friend]-(b) RETURN a, e, b;
- * is internally rewritten to the undirected form:
- *   MATCH (a)-[e:Friend]-(b) RETURN a, e, b;
- * before sending to Kuzu. This guarantees that, with canonical single-edge
- * storage, users can query from either endpoint and still hit the same edge.
+ *   MATCH (a)<--(b) RETURN a, b;
+ * are rewritten to the undirected form before sending to Kuzu, so a query
+ * finds an edge from either endpoint whichever way it is stored. CREATE and
+ * MERGE patterns, strings and comments are not touched; see
+ * `readPatternsAsUndirected`.
  */
 function transformCliQueryForUndirected(
   rawQuery: string,
   isDirected: boolean
 ): string {
   if (isDirected) return rawQuery;
-
-  return rawQuery
-    .replace(/-\s*\[([^\]]*)\]\s*->/g, "-[$1]-")
-    .replace(/<-\s*\[([^\]]*)\]\s*-/g, "-[$1]-");
+  return readPatternsAsUndirected(rawQuery);
 }
 
 /**
@@ -222,12 +221,11 @@ class KuzuController {
 
   /**
    * CLI-facing executeQuery with undirected experience support.
-   * For undirected databases, any directional edge pattern like:
+   * For undirected databases, directed read patterns like:
    *   MATCH (a)-[e:Friend]->(b) ...
-   *   MATCH (a)<-[e:Friend]-(b) ...
-   * is rewritten to:
-   *   MATCH (a)-[e:Friend]-(b) ...
-   * before sending to Kuzu, so queries from either endpoint work.
+   *   MATCH (a)<--(b) ...
+   * are rewritten to undirected ones before sending to Kuzu, so queries from
+   * either endpoint work. Write patterns keep their arrow.
    */
   executeCliQuery(query: string) {
     const metadata = this.getCurrentDatabaseMetadata();
@@ -237,14 +235,12 @@ class KuzuController {
   }
 
   /**
-   * Plan a single query with `EXPLAIN` without running it, to check that it
-   * parses and binds against the current schema. Applies the same undirected
-   * rewrite as `executeCliQuery`. The caller must pass exactly one statement:
-   * anything after a `;` would be executed for real.
+   * Check a single query against the current schema without running it:
+   * Kuzu parses, binds and plans it (`prepare`), and refuses more than one
+   * statement, so nothing in the query can execute. Applies the same
+   * undirected rewrite as `executeCliQuery`.
    */
-  async explainCliQuery(
-    query: string
-  ): Promise<{ ok: true } | { ok: false; error: string }> {
+  async checkCliQuery(query: string): Promise<QueryCheck> {
     if (!this._service) {
       throw new Error("Kuzu service not initialized");
     }
@@ -252,15 +248,7 @@ class KuzuController {
     const isDirected = metadata?.isDirected ?? true;
     const transformed = transformCliQueryForUndirected(query, isDirected);
     try {
-      const result = await this._service.executeQuery(`EXPLAIN ${transformed}`, {
-        graphRefresh: "none",
-      });
-      if (result?.success) return { ok: true };
-      const message = result?.failedQueries?.[0]?.message;
-      return {
-        ok: false,
-        error: typeof message === "string" ? message : "The query is not valid",
-      };
+      return await this._service.checkQuery(transformed);
     } catch (error) {
       return {
         ok: false,

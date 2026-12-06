@@ -7,9 +7,6 @@
 /.react-router/
 /build/
 
-# AI browser tests
-/.ai-e2e/
-
 # Graph.js
 # /src/graph.js
 # /src/graph.wasm
@@ -20,5 +17,5 @@
 
 docs/
 
-# Local tests, AI evals and perf harness (not tracked)
+# Local tests (not tracked). AI tests and evals live in ../ai-benchmark-test
 /dev/

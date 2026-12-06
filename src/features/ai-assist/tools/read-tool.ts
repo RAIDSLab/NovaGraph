@@ -1,5 +1,4 @@
 import type { AiToolDefinition } from "../../../../shared/ai-protocol";
-
 import {
   MAX_READ_ENTRIES,
   MAX_READ_NODES,

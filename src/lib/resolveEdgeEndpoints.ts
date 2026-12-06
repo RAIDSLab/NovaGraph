@@ -7,6 +7,8 @@
  * (e.g. txId1/txId2 → id1/id2).
  */
 
+import { splitCsvFields, splitCsvRecords } from "./csv-fields";
+
 export type EndpointColumns = {
   sourceIdx: number;
   targetIdx: number;
@@ -127,13 +129,13 @@ export function resolveEndpointColumns(headers: string[]): EndpointColumns {
  * Remaining columns keep their original names and relative order.
  */
 export function normalizeEdgesCsvText(edgesText: string): string {
-  const lines = edgesText.trim().split("\n");
+  const lines = splitCsvRecords(edgesText.trim());
   if (lines.length < 1) {
     throw new Error("Edges CSV is empty");
   }
 
   const headerLine = lines[0].trim();
-  const headers = headerLine.split(",").map((col) => col.trim());
+  const headers = splitCsvFields(headerLine).map((col) => col.trim());
   const { sourceIdx, targetIdx } = resolveEndpointColumns(headers);
 
   const restIdx = headers
@@ -147,8 +149,10 @@ export function normalizeEdgesCsvText(edgesText: string): string {
     return headers[i];
   });
 
+  // Fields are split outside quotes and keep their quotes, so a quoted value
+  // with a comma survives the reordering.
   const nextRows = lines.slice(1).map((line) => {
-    const values = line.split(",").map((col) => col.trim());
+    const values = splitCsvFields(line).map((col) => col.trim());
     return order.map((i) => values[i] ?? "").join(",");
   });
 

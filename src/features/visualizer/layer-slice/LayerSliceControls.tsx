@@ -7,8 +7,12 @@ import { Button } from "~/components/ui/button";
 import { cn } from "~/lib/utils";
 
 const LayerSliceControls = observer(({ className }: { className?: string }) => {
-  const { database, databaseDrawerStateMap, setLayerSliceIndex, clearLayerSlice } =
-    useStore();
+  const {
+    database,
+    databaseDrawerStateMap,
+    setLayerSliceIndex,
+    clearLayerSlice,
+  } = useStore();
   const layerSlice = databaseDrawerStateMap[database!.name].layerSlice;
 
   if (!layerSlice?.active || layerSlice.steps.length === 0) {
@@ -17,8 +21,7 @@ const LayerSliceControls = observer(({ className }: { className?: string }) => {
 
   const maxIndex = layerSlice.steps.length - 1;
   const current = layerSlice.currentIndex;
-  const stepLabel =
-    layerSlice.steps[current]?.label ?? `Step ${current}`;
+  const stepLabel = layerSlice.steps[current]?.label ?? `Step ${current}`;
 
   return (
     <div
@@ -31,7 +34,7 @@ const LayerSliceControls = observer(({ className }: { className?: string }) => {
       <div className="flex min-w-0 flex-1 flex-col gap-1">
         <div className="flex items-center justify-between gap-2 text-xs text-typography-secondary">
           <span className="truncate font-medium text-typography-primary">
-            Layer Slice
+            Layer slice
           </span>
           <span className="shrink-0 tabular-nums">
             {current} / {maxIndex}
@@ -46,9 +49,7 @@ const LayerSliceControls = observer(({ className }: { className?: string }) => {
           value={current}
           aria-label="Layer slice progress"
           className="h-1.5 w-full cursor-pointer appearance-none rounded-full bg-neutral-low accent-primary"
-          onChange={(event) =>
-            setLayerSliceIndex(Number(event.target.value))
-          }
+          onChange={(event) => setLayerSliceIndex(Number(event.target.value))}
         />
       </div>
       <Button

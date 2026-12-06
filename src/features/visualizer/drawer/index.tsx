@@ -5,13 +5,16 @@ import { toast } from "sonner";
 
 import { useStore } from "../hooks/use-store";
 import { convertQueryToVisualizationResult } from "../queries";
+import { isReadOnlyCypher } from "../queries/cypher-text";
 import type { ExecuteQueryResult } from "../types";
 import { useVisualizerUi } from "../user-guide/ui-context";
 
 import { shouldKeepCanvasOnQueryError } from "./query-error";
-
-import CodeTabContent from "./code";
+import AlgorithmCodeTabContent from "./algorithm-code";
+import CypherTabContent from "./cypher";
 import OutputTabContent from "./output";
+import CodeOutputTabs from "./tabs";
+import { DrawerActionsSlotContext } from "./actions-slot";
 
 import { cn } from "~/lib/utils";
 import { Button } from "~/components/ui/button";
@@ -30,23 +33,27 @@ const MIN_GRAPH_HEIGHT_PX = 250;
 const CodeOutputDrawer = observer(({ className }: { className?: string }) => {
   const {
     database,
-    setCode,
+    setCypher,
     setGraphState,
     setActiveResponse,
     databaseDrawerStateMap,
     controller,
-    codeDraftRevision,
+    cypherDraftRevision,
+    algorithmDraftRevision,
+    codeRunRequest,
+    takeCodeRunRequest,
   } = useStore();
   const { outputDrawerOpen, setOutputDrawerOpen, setAlgorithmSidebarOpen } =
     useVisualizerUi();
-  const { code, activeAlgorithm, activeResponse } =
+  const { cypher, activeAlgorithm, activeResponse } =
     databaseDrawerStateMap[database!.name];
 
   // States
-  const [tabValue, setTabValue] = useState("code");
+  const [tabValue, setTabValue] = useState("cypher");
   const [drawerHeight, setDrawerHeight] = useState(DEFAULT_DRAWER_HEIGHT_PX);
   const [isResizing, setIsResizing] = useState(false);
   const drawerRef = useRef<HTMLDivElement>(null);
+  const [actionsSlot, setActionsSlot] = useState<HTMLDivElement | null>(null);
 
   const showCodeTab = database!.persistent;
 
@@ -101,24 +108,31 @@ const CodeOutputDrawer = observer(({ className }: { className?: string }) => {
       setDrawerHeight((height) => Math.max(height, DEFAULT_DRAWER_HEIGHT_PX));
       setTabValue("output");
     } else {
-      setTabValue(showCodeTab ? "code" : "output");
+      setTabValue(showCodeTab ? "cypher" : "output");
     }
   }, [activeResponse, activeAlgorithm, showCodeTab, setOutputDrawerOpen]);
 
-  // A draft placed in the editor from outside (AI assist): show the editor.
+  // A Cypher draft placed in the editor from outside (AI assist): show it.
   // Declared after the effect above so it wins when both run in one commit.
   useEffect(() => {
-    if (codeDraftRevision === 0 || !showCodeTab) return;
+    if (cypherDraftRevision === 0 || !showCodeTab) return;
+    setOutputDrawerOpen(true);
+    setTabValue("cypher");
+  }, [cypherDraftRevision, showCodeTab, setOutputDrawerOpen]);
+
+  // An algorithm draft placed in the Code tab from outside (AI assist).
+  useEffect(() => {
+    if (algorithmDraftRevision === 0 || !showCodeTab) return;
     setOutputDrawerOpen(true);
     setTabValue("code");
-  }, [codeDraftRevision, showCodeTab, setOutputDrawerOpen]);
+  }, [algorithmDraftRevision, showCodeTab, setOutputDrawerOpen]);
 
   // An error or an empty result from the last query run, offered to AI
   // assist. Shown above both tabs: a run switches to Output.
   const [issue, setIssue] = useState<QueryIssue | null>(null);
   useEffect(() => {
-    if (issue && issue.query.trim() !== code.trim()) setIssue(null);
-  }, [code, issue]);
+    if (issue && issue.query.trim() !== cypher.trim()) setIssue(null);
+  }, [cypher, issue]);
   useEffect(() => {
     if (activeAlgorithm) setIssue(null);
   }, [activeAlgorithm]);
@@ -126,31 +140,68 @@ const CodeOutputDrawer = observer(({ className }: { className?: string }) => {
   const onQuery = (result: ExecuteQueryResult) => {
     const visualizationResult = convertQueryToVisualizationResult(result);
     setActiveResponse(visualizationResult);
-    setIssue(isAiAssistAvailable() ? queryIssue(code, result) : null);
+    setIssue(isAiAssistAvailable() ? queryIssue(cypher, result) : null);
   };
 
-  const onSuccessQuery = (result: ExecuteQueryResult) => {
-    setGraphState({
-      nodes: result.nodes,
-      edges: result.edges,
-      nodeTables: result.nodeTables,
-      edgeTables: result.edgeTables,
-      // Preserve current directed flag (result.directed is added in MainController)
-      directed: (result as any).directed ?? database.graph.directed,
-    });
-    onQuery(result);
-    toast.success("Query executed successfully!");
-  };
-
-  const onErrorQuery = (result: ExecuteQueryResult) => {
-    if (!shouldKeepCanvasOnQueryError(result)) {
-      setGraphState({
+  const onSuccessQuery = (result: ExecuteQueryResult, query: string) => {
+    setGraphState(
+      {
         nodes: result.nodes,
         edges: result.edges,
         nodeTables: result.nodeTables,
         edgeTables: result.edgeTables,
+        // Preserve current directed flag (result.directed is added in MainController)
         directed: (result as any).directed ?? database.graph.directed,
-      });
+      },
+      // A read leaves the graph as it was: earlier results stay current.
+      { edited: !isReadOnlyCypher(query) }
+    );
+    onQuery(result);
+    toast.success("Query executed successfully!");
+  };
+
+  // A query an approved AI assist plan runs, as the Run button would.
+  useEffect(() => {
+    if (!codeRunRequest) return;
+    const request = takeCodeRunRequest();
+    if (!request) return;
+    void (async () => {
+      try {
+        // Typed as the editor's Run button types it (see CypherTabContent).
+        const result = (await controller.db.executeCliQuery(
+          request.query
+        )) as ExecuteQueryResult;
+        if (result.success) {
+          onSuccessQuery(result, request.query);
+          request.done({ ok: true });
+        } else {
+          onErrorQuery(result, request.query);
+          const message = (result.failedQueries ?? [])
+            .map((failed: { message?: string }) => failed.message)
+            .filter(Boolean)
+            .join("; ");
+          request.done({ ok: false, message: message || "The query failed." });
+        }
+      } catch (error) {
+        request.done({ ok: false, message: String(error) });
+      }
+    })();
+    // Runs once per request; the handlers read the current state.
+  }, [codeRunRequest]);
+
+  const onErrorQuery = (result: ExecuteQueryResult, query: string) => {
+    if (!shouldKeepCanvasOnQueryError(result)) {
+      setGraphState(
+        {
+          nodes: result.nodes,
+          edges: result.edges,
+          nodeTables: result.nodeTables,
+          edgeTables: result.edgeTables,
+          directed: (result as any).directed ?? database.graph.directed,
+        },
+        // Statements before the failing one may have written.
+        { edited: !isReadOnlyCypher(query) }
+      );
     }
     onQuery(result);
     toast.error("Some queries failed", {
@@ -198,92 +249,116 @@ const CodeOutputDrawer = observer(({ className }: { className?: string }) => {
           </div>
         )}
 
-        {/* Header */}
-        <div
-          data-guide="output"
-          className="flex items-center justify-between px-4 py-3 cursor-pointer hover:bg-neutral-low border-t border-b border-border"
-          onClick={() => setOutputDrawerOpen(!outputDrawerOpen)}
+        <Tabs
+          value={showCodeTab ? tabValue : "output"}
+          onValueChange={(value) => {
+            setTabValue(value);
+            setOutputDrawerOpen(true);
+          }}
+          className="h-full gap-0"
         >
-          <span className="text-sm text-typography-primary font-medium">
-            {showCodeTab ? "Show Code/Output" : "Show Output"}
-          </span>
-          <Button
-            variant="ghost"
-            size="sm"
-            className="h-6 w-6 p-0 text-typography-primary hover:text-typography-secondary"
-            title="Open Code/Output Panel"
+          {/* Header: tab switcher, the active tab's buttons, collapse toggle */}
+          <div
+            data-guide="output"
+            className="flex h-12 shrink-0 cursor-pointer items-center gap-2 border-t border-b border-border px-3 hover:bg-neutral-low/40"
+            onClick={() => setOutputDrawerOpen(!outputDrawerOpen)}
           >
-            {outputDrawerOpen ? (
-              <ChevronDown className="h-4 w-4" />
-            ) : (
-              <ChevronUp className="h-4 w-4" />
-            )}
-          </Button>
-        </div>
-
-        {/* Content */}
-        {outputDrawerOpen && (
-          <Tabs
-            value={showCodeTab ? tabValue : "output"}
-            onValueChange={setTabValue}
-            defaultValue={showCodeTab ? "code" : "output"}
-            className="flex h-[calc(var(--drawer-height)-48px)] min-h-0 overflow-hidden px-14 py-4"
-          >
-            {issue && (
-              <div
-                role="status"
-                className="flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-md border border-border px-3 py-2 text-sm"
-              >
-                <span className="min-w-0 flex-1 text-typography-secondary">
-                  {issue.kind === "error"
-                    ? "The query failed."
-                    : "The query ran but returned no rows."}
+            <div onClick={(event) => event.stopPropagation()}>
+              {showCodeTab ? (
+                <CodeOutputTabs enableOutput={!!activeResponse} />
+              ) : (
+                <span className="px-2 text-sm font-medium text-typography-primary">
+                  Output
                 </span>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="gap-1"
-                  onClick={() => {
-                    conversation.requestFix(fixQuestion(issue));
-                    setAlgorithmSidebarOpen(true);
-                  }}
-                >
-                  <Sparkles className="h-3.5 w-3.5" />
-                  Ask AI to fix
-                </Button>
-              </div>
-            )}
-            {/* Content for Code - only shown when persistent (store in database) */}
-            {showCodeTab && (
-              <TabsContent
-                value="code"
-                className="flex min-h-0 flex-col overflow-hidden"
-              >
-                <CodeTabContent
-                  code={code}
-                  setCode={setCode}
-                  // Use CLI wrapper to support UNDIRECTED DSL on undirected graphs
-                  runQuery={controller.db.executeCliQuery.bind(controller.db)}
-                  onSuccessQuery={onSuccessQuery}
-                  onErrorQuery={onErrorQuery}
-                  enableOutput={!!activeResponse}
-                />
-              </TabsContent>
-            )}
-            {/* Content for Output */}
-            <TabsContent
-              value="output"
-              className="flex min-h-0 flex-1 flex-col overflow-hidden"
+              )}
+            </div>
+            <div className="flex-1" />
+            <div
+              ref={setActionsSlot}
+              className="flex min-w-0 items-center gap-2 empty:hidden"
+              onClick={(event) => event.stopPropagation()}
+            />
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-7 w-7 shrink-0 p-0 text-typography-primary hover:text-typography-secondary"
+              title={outputDrawerOpen ? "Collapse panel" : "Expand panel"}
             >
-              <OutputTabContent
-                activeAlgorithm={activeAlgorithm}
-                activeResponse={activeResponse}
-                enableOutput={!!activeResponse}
-                showCodeTab={showCodeTab}
-              />
-            </TabsContent>
-          </Tabs>
-        )}
+              {outputDrawerOpen ? (
+                <ChevronDown className="h-4 w-4" />
+              ) : (
+                <ChevronUp className="h-4 w-4" />
+              )}
+            </Button>
+          </div>
+
+          {/* Content */}
+          {outputDrawerOpen && (
+            <DrawerActionsSlotContext.Provider value={actionsSlot}>
+              <div className="flex h-[calc(var(--drawer-height)-48px)] min-h-0 flex-col gap-2 overflow-hidden px-4 pt-2 pb-3">
+                {issue && (
+                  <div
+                    role="status"
+                    className="flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-md border border-border px-3 py-2 text-sm"
+                  >
+                    <span className="min-w-0 flex-1 text-typography-secondary">
+                      {issue.kind === "error"
+                        ? "The query failed."
+                        : "The query ran but returned no rows."}
+                    </span>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="gap-1"
+                      onClick={() => {
+                        conversation.requestFix(fixQuestion(issue));
+                        setAlgorithmSidebarOpen(true);
+                      }}
+                    >
+                      <Sparkles className="h-3.5 w-3.5" />
+                      Ask AI to fix
+                    </Button>
+                  </div>
+                )}
+                {showCodeTab && (
+                  <>
+                    <TabsContent
+                      value="cypher"
+                      className="flex min-h-0 flex-col overflow-hidden"
+                    >
+                      <CypherTabContent
+                        cypher={cypher}
+                        setCypher={setCypher}
+                        // Use CLI wrapper to support UNDIRECTED DSL on undirected graphs
+                        runQuery={controller.db.executeCliQuery.bind(
+                          controller.db
+                        )}
+                        onSuccessQuery={onSuccessQuery}
+                        onErrorQuery={onErrorQuery}
+                      />
+                    </TabsContent>
+                    <TabsContent
+                      value="code"
+                      className="flex min-h-0 flex-col overflow-hidden"
+                    >
+                      <AlgorithmCodeTabContent />
+                    </TabsContent>
+                  </>
+                )}
+                {/* Content for Output */}
+                <TabsContent
+                  value="output"
+                  className="flex min-h-0 flex-1 flex-col overflow-hidden"
+                >
+                  <OutputTabContent
+                    activeAlgorithm={activeAlgorithm}
+                    activeResponse={activeResponse}
+                  />
+                </TabsContent>
+              </div>
+            </DrawerActionsSlotContext.Provider>
+          )}
+        </Tabs>
       </div>
     </div>
   );

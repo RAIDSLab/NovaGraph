@@ -44,12 +44,29 @@ export function createEdgeQuery(
   return forwardQuery;
 }
 
+/**
+ * The `edgeTableName` edges stored from node1 to node2. Kùzu refuses SET and
+ * DELETE on an undirected pattern, so edits read each direction with this
+ * and then write through the directed queries below.
+ */
+export function matchEdgeQuery(
+  node1: GraphNode,
+  node2: GraphNode,
+  edgeTableName: string
+) {
+  return `
+  MATCH (u0:\`${node1.tableName}\`)-[f:\`${edgeTableName}\`]->(u1:\`${node2.tableName}\`)
+  WHERE u0.\`${node1._primaryKey}\` = ${_formatQueryInput(node1._primaryKeyValue)}
+  AND u1.\`${node2._primaryKey}\` = ${_formatQueryInput(node2._primaryKeyValue)}
+  RETURN f;
+  `;
+}
+
+/** Delete the `edgeTableName` edges stored from node1 to node2. */
 export function deleteEdgeQuery(
   node1: GraphNode,
   node2: GraphNode,
-  edgeTableName: string,
-  // kept for backward compatibility; canonicalization happens before this layer
-  _isDirected: boolean
+  edgeTableName: string
 ) {
   const forwardQuery = `
   MATCH (u:\`${node1.tableName}\`)-[f:\`${edgeTableName}\`]->(u1:\`${node2.tableName}\`)
@@ -60,13 +77,12 @@ export function deleteEdgeQuery(
   return forwardQuery;
 }
 
+/** Set attributes on the `edgeTableName` edges stored from node1 to node2. */
 export function updateEdgeQuery(
   node1: GraphNode,
   node2: GraphNode,
   edgeTableName: string,
-  values: Record<string, InputChangeResult<any>>,
-  // kept for backward compatibility; canonicalization happens before this layer
-  _isDirected: boolean
+  values: Record<string, InputChangeResult<any>>
 ) {
   // console.log("updateEdgeQuery Here\n");
   let attributesMappingString = "";

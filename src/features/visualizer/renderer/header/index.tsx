@@ -1,17 +1,15 @@
 import { observer } from "mobx-react-lite";
 
 import type { GraphNode } from "../../types";
-import ImportDropdown from "../../import/import-dropdown";
 import { useStore } from "../../hooks/use-store";
 
 import GraphRendererSearch from "./search";
-import CreateNode from "./create-node";
 
 export type Accessor = { label: string; accessor: (n: GraphNode) => string };
 
 const GraphRendererHeader = observer(
   ({ onSelectNode }: { onSelectNode: (n: GraphNode | null) => void }) => {
-    const { database, databases, switchDatabase, deleteDatabase } = useStore();
+    const { database } = useStore();
     const { nodes } = database.graph;
 
     const accessors: Accessor[] = [
@@ -22,22 +20,7 @@ const GraphRendererHeader = observer(
     ];
 
     return (
-      <div className="pointer-events-none z-10 flex justify-between items-start h-fit w-full absolute top-0 left-0 right-0">
-        {/* Import */}
-        <div className="pointer-events-auto ml-4 mt-4.5 max-w-7/12 flex-1 flex flex-wrap items-center gap-2">
-          <ImportDropdown
-            database={database}
-            databases={databases}
-            onSelectDatabase={switchDatabase}
-            onDeleteDatabase={deleteDatabase}
-            className="w-56"
-          />
-          <CreateNode
-            nodes={database.graph.nodes}
-            nodeTables={database.graph.nodeTables}
-            nodeTablesMap={database.graph.nodeTablesMap}
-          />
-        </div>
+      <div className="pointer-events-none z-10 flex justify-end items-start h-fit w-full absolute top-0 left-0 right-0">
         <div className="pointer-events-auto lg:w-5/12 flex justify-end items-center mr-4 h-18">
           {/* Search */}
           {nodes.length > 0 && (

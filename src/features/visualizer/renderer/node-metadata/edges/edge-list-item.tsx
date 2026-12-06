@@ -38,6 +38,9 @@ import { createSchemaInput } from "~/features/visualizer/schema-inputs";
 import { useStore } from "~/features/visualizer/hooks/use-store";
 import { useAsyncFn } from "~/hooks/use-async-fn";
 
+const errorText = (err: unknown) =>
+  err instanceof Error ? err.message : String(err);
+
 const EdgeListItem = observer(
   ({
     source,
@@ -79,6 +82,7 @@ const EdgeListItem = observer(
     const { run: deleteEdge, isLoading: isDeleting } = useAsyncFn(
       controller.db.deleteEdge.bind(controller.db),
       {
+        onError: (err) => toast.error(errorText(err)),
         onSuccess: (result) => {
           setGraphState({
             nodes: result.nodes,
@@ -98,12 +102,16 @@ const EdgeListItem = observer(
       node2: GraphNode,
       directed: boolean
     ) => {
-      await deleteEdge(node1, node2, directed, edgeSchema.tableName);
+      // A failure is shown by onError.
+      await deleteEdge(node1, node2, directed, edgeSchema.tableName).catch(
+        () => undefined
+      );
     };
 
     const { run: updateEdge, isLoading: isUpdating } = useAsyncFn(
       controller.db.updateEdge.bind(controller.db),
       {
+        onError: (err) => toast.error(errorText(err)),
         onSuccess: (result) => {
           setGraphState({
             nodes: result.nodes,
@@ -118,7 +126,10 @@ const EdgeListItem = observer(
       }
     );
     const handleSubmit = async () => {
-      await updateEdge(source, target, edgeSchema.tableName, values);
+      // A failure is shown by onError.
+      await updateEdge(source, target, edgeSchema.tableName, values).catch(
+        () => undefined
+      );
     };
 
     return (

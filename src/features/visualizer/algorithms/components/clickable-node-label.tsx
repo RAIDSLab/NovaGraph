@@ -1,6 +1,9 @@
 import type { MouseEvent, ReactNode } from "react";
 
-import { dispatchFocusNode } from "~/features/visualizer/renderer/events";
+import {
+  dispatchFocusNode,
+  dispatchHoverNode,
+} from "~/features/visualizer/renderer/events";
 import { cn } from "~/lib/utils";
 
 type ClickableNodeLabelProps = {
@@ -28,6 +31,8 @@ export function ClickableNodeLabel({
     <button
       type="button"
       onClick={handleClick}
+      onMouseEnter={() => dispatchHoverNode(label)}
+      onMouseLeave={() => dispatchHoverNode(null)}
       title={title ?? `Jump to ${label} on the graph`}
       className={cn(
         "max-w-full truncate text-left transition-colors border-0 cursor-pointer",
@@ -35,7 +40,7 @@ export function ClickableNodeLabel({
         variant === "link" &&
           "bg-transparent p-0 text-primary underline-offset-2 hover:underline",
         variant === "chip" &&
-          "px-3 py-1.5 rounded-md bg-primary-low hover:bg-primary-low/80",
+          "rounded-md bg-primary-low px-2.5 py-1 text-sm font-medium hover:bg-primary-low/80",
         variant === "inline" &&
           "inline bg-transparent p-0 font-medium text-primary underline-offset-2 hover:underline",
         className

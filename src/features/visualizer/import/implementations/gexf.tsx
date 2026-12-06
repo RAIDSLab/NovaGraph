@@ -13,6 +13,9 @@ import {
 import { parseGEXF } from "~/lib/parseGEXF";
 import { refuseImportOverBudget } from "~/features/visualizer/scale-budget";
 
+/** Direction each chosen file declares, read once by the validator. */
+const declaredDirection = new WeakMap<File, boolean>();
+
 const validateGEXF = async (file: File | undefined) => {
   if (!file) {
     return {
@@ -23,7 +26,7 @@ const validateGEXF = async (file: File | undefined) => {
 
   try {
     const text = await file.text();
-    parseGEXF(text);
+    declaredDirection.set(file, parseGEXF(text).suggestedDirected);
     return { success: true };
   } catch (error) {
     return {
@@ -40,7 +43,7 @@ export const ImportGEXF: ImportOption = {
   icon: Share2,
   title: "Import GEXF File",
   description:
-    "Upload a GEXF (.gexf / .xml) file containing nodes and edges. Node ids and edge source/target become the topology; attribute values and optional viz:position (x/y) are imported as properties.",
+    "Upload a GEXF (.gexf / .xml) file containing nodes and edges. Node ids and edge source/target become the topology; attribute values and optional viz:position (x/y) are imported as properties. Choosing a file sets the Directed Graph switch from its defaultedgetype; flip the switch afterwards to override it.",
   previewTitle: "GEXF Format Preview",
   previewDescription: "Minimal GEXF with nodes, edges, and attributes",
   preview: GEXFPreview,
@@ -74,6 +77,18 @@ export const ImportGEXF: ImportOption = {
       validator: validateGEXF,
     }),
   ],
+  // The file's defaultedgetype sets the Directed Graph switch; the user can still
+  // flip it before importing.
+  onInputChange: async (key, result) => {
+    const file = result.value;
+    if (key !== "gexf" || !result.success || !(file instanceof File)) {
+      return undefined;
+    }
+    const directed =
+      declaredDirection.get(file) ??
+      parseGEXF(await file.text()).suggestedDirected;
+    return { isDirected: { value: directed, success: true } };
+  },
   handler: async ({
     values,
     controller,

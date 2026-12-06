@@ -1,9 +1,13 @@
 import { makeAutoObservable } from "mobx";
 import { toast } from "sonner";
 
-import type { AiStatus } from "../../../shared/ai-protocol";
+import type { AiEffort, AiStatus } from "../../../shared/ai-protocol";
 
 import { AI_FRAME_ORIGIN } from "./config";
+import {
+  contextWindow as windowOf,
+  type ContextWindow,
+} from "./context-window";
 import { AiFrameClient, type FrameProblem } from "./frame-client";
 import type { AlgorithmToolMode } from "./tools/algorithm-tools";
 import type { QueryExampleMode } from "./assistant";
@@ -59,6 +63,32 @@ export function readQueryExampleMode(
 }
 
 /**
+ * Who may write custom algorithms (tier 3): "all" (the default: local and
+ * remote models), "cloud" (remote models only) or "off". Local models are not
+ * held back by default: every draft is compiled, test-run on a sample graph
+ * and reviewed by the user before it runs, and the result is marked as
+ * unverified.
+ */
+export const CUSTOM_ALGORITHMS_KEY = "novagraph.ai-assist.custom-algorithms";
+export type CustomAlgorithmMode = "off" | "cloud" | "all";
+
+export function readCustomAlgorithmMode(
+  storage: Pick<Storage, "getItem"> | null
+): CustomAlgorithmMode {
+  try {
+    const value = storage?.getItem(CUSTOM_ALGORITHMS_KEY);
+    return value === "off" || value === "cloud" ? value : "all";
+  } catch {
+    return "all";
+  }
+}
+
+export const customAlgorithmsAllowed = (
+  mode: CustomAlgorithmMode,
+  local: boolean
+) => mode === "all" || (mode === "cloud" && !local);
+
+/**
  * Whether results may be sent to the model, separately for models on this
  * computer and for remote ones. Local is on by default (nothing leaves the
  * machine); remote is off until the user turns it on.
@@ -90,6 +120,25 @@ export function readShareResults(
   }
 }
 
+const CONTEXT_MODELS_KEY = "novagraph.ai.contextModels";
+
+/** What was measured about a model's context: never any content. */
+type ModelContext = { window?: number; charsPerToken?: number };
+
+function readContextModels(
+  storage: Pick<Storage, "getItem"> | null
+): Record<string, ModelContext> {
+  try {
+    const raw = storage?.getItem(CONTEXT_MODELS_KEY);
+    const parsed: unknown = raw ? JSON.parse(raw) : {};
+    return typeof parsed === "object" && parsed !== null
+      ? (parsed as Record<string, ModelContext>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
 class AiAssistStore {
   /** Null until the frame has connected. */
   status: AiStatus | null = null;
@@ -97,10 +146,18 @@ class AiAssistStore {
   settingsOpen = false;
   usage: readonly UsageEntry[] = [];
   shareResults: ShareResults = readShareResults(browserStorage());
+  /**
+   * Per model: the context window the frame reported and the characters per
+   * token measured on its replies, so the next request is sized for it.
+   */
+  contextModels: Record<string, ModelContext> =
+    readContextModels(browserStorage());
   readonly algorithmTools: AlgorithmToolMode =
     readAlgorithmToolMode(browserStorage());
   readonly queryExamples: QueryExampleMode =
     readQueryExampleMode(browserStorage());
+  readonly customAlgorithms: CustomAlgorithmMode =
+    readCustomAlgorithmMode(browserStorage());
   readonly client: AiFrameClient | null;
   private readonly log = new UsageLog(browserStorage());
 
@@ -148,6 +205,48 @@ class AiAssistStore {
     }
   }
 
+  /** The current model's context window, as best known. */
+  get contextWindow(): ContextWindow {
+    const model = this.status?.model ?? null;
+    return windowOf(model, model ? this.contextModels[model]?.window : null);
+  }
+
+  /** Characters per token measured for the current model, if any. */
+  get charsPerToken(): number | null {
+    const model = this.status?.model;
+    return (model && this.contextModels[model]?.charsPerToken) || null;
+  }
+
+  /**
+   * Learn from one reply: the window the frame reported, and the ratio of
+   * characters sent to tokens counted (smoothed, so one odd request does
+   * not swing it).
+   */
+  noteContext(model: string, window: number | null, ratio: number | null) {
+    if (!model || (window === null && ratio === null)) return;
+    const known = this.contextModels[model] ?? {};
+    const next: ModelContext = {
+      ...known,
+      ...(window ? { window } : {}),
+      ...(ratio
+        ? {
+            charsPerToken: known.charsPerToken
+              ? known.charsPerToken * 0.7 + ratio * 0.3
+              : ratio,
+          }
+        : {}),
+    };
+    this.contextModels = { ...this.contextModels, [model]: next };
+    try {
+      browserStorage()?.setItem(
+        CONTEXT_MODELS_KEY,
+        JSON.stringify(this.contextModels)
+      );
+    } catch {
+      // Kept for this session.
+    }
+  }
+
   get usageTotals() {
     return totals(this.usage);
   }
@@ -172,6 +271,11 @@ class AiAssistStore {
 
   exportUsage() {
     return this.log.export();
+  }
+
+  /** Switch model and effort from the chat panel; see AiFrameClient.select. */
+  selectModel(model: string, effort: AiEffort | null) {
+    this.client?.select(model, effort);
   }
 
   openSettings() {

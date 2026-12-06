@@ -13,13 +13,16 @@ export function createIdbfsSaveScheduler(options: {
   const schedule = options.schedule ?? setTimeout;
   const cancel = options.cancel ?? clearTimeout;
   let timer: ReturnType<typeof setTimeout> | null = null;
-  let writing: Promise<void> | null = null;
+  // One syncfs at a time. Two overlapping reconciles snapshot different
+  // trees and the later one deletes files the earlier one just stored.
+  let queue: Promise<void> = Promise.resolve();
 
-  const writeNow = () => {
-    const job = options.write().finally(() => {
-      if (writing === job) writing = null;
-    });
-    writing = job;
+  const enqueue = () => {
+    const job = queue.then(() => options.write());
+    queue = job.then(
+      () => undefined,
+      () => undefined
+    );
     return job;
   };
 
@@ -28,7 +31,9 @@ export function createIdbfsSaveScheduler(options: {
       if (timer != null) cancel(timer);
       timer = schedule(() => {
         timer = null;
-        void writeNow();
+        void enqueue().catch((error) => {
+          console.warn("[IDBFS] Scheduled save failed:", error);
+        });
       }, delayMs);
     },
     async flush() {
@@ -36,8 +41,7 @@ export function createIdbfsSaveScheduler(options: {
         cancel(timer);
         timer = null;
       }
-      if (writing) await writing;
-      await writeNow();
+      await enqueue();
     },
   };
 }

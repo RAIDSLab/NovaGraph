@@ -1,4 +1,8 @@
-import type { AiToolDefinition } from "../../../shared/ai-protocol";
+import type {
+  AiReasoning,
+  AiToolChoice,
+  AiToolDefinition,
+} from "../../../shared/ai-protocol";
 
 import {
   chatCompletionUsage,
@@ -8,6 +12,7 @@ import {
   ProviderError,
   type ChatInput,
   type ChatOutput,
+  type Effort,
   type Endpoint,
   type Provider,
 } from "./types";
@@ -68,12 +73,12 @@ async function request(
     const url = joinUrl(endpoint.baseUrl, path);
     const hint =
       response.status === 404 && !/\/v1(\/|$)/.test(new URL(url).pathname)
-        ? ` Nothing was found at ${url}. OpenAI-compatible servers usually serve their API under /v1, for example http://localhost:1234/v1.`
+        ? " OpenAI-compatible servers usually serve their API under /v1, for example http://localhost:1234/v1."
         : "";
     throw new ProviderError(
       errorCodeForStatus(response.status),
-      (readErrorMessage(body) ?? `The endpoint answered ${response.status}.`) +
-        hint
+      `The endpoint answered ${response.status}.${hint}`,
+      readErrorMessage(body)
     );
   }
   return body;
@@ -190,63 +195,144 @@ export function jsonModeInstructions(tools: AiToolDefinition[]): string {
   ].join("\n");
 }
 
-const toolsUnsupported = (error: unknown) =>
+/**
+ * The server said it cannot take tools (an Ollama model without tool
+ * support, vLLM without a tool parser). Other 400s that merely mention a
+ * tool are real errors and are reported, not retried without tools.
+ */
+const TOOLS_UNSUPPORTED =
+  /does not support tools|tools? (?:are|is) not supported|not support(?:ed)? (?:for )?tool|tool[_ ]choice.{0,40}requires|tool[_ ]calls? (?:are|is) not supported|unsupported .{0,20}tools?/i;
+
+export const toolsUnsupported = (error: unknown) =>
   error instanceof ProviderError &&
   error.code === "bad-request" &&
-  /tool/i.test(error.message);
+  TOOLS_UNSUPPORTED.test(error.detail ?? "");
 
-export const openAiCompatibleProvider: Provider = {
-  async chat(input: ChatInput): Promise<ChatOutput> {
-    const toolNames = input.tools.map((tool) => tool.name);
-    const messages = (system: string[]) => [
-      { role: "system", content: system.join("\n\n") },
-      ...input.messages,
-    ];
+/**
+ * How the effort setting is sent: OpenAI's `reasoning_effort`, or the
+ * `thinking: { type: "enabled" | "disabled" }` switch some servers take
+ * instead (Z.AI), where any level but "none" turns thinking on.
+ */
+export type EffortParam = "reasoning_effort" | "thinking";
 
-    try {
+function effortField(
+  param: EffortParam,
+  effort: AiReasoning | Effort | undefined
+): Record<string, unknown> {
+  if (!effort) return {};
+  if (param === "thinking") {
+    return { thinking: { type: effort === "none" ? "disabled" : "enabled" } };
+  }
+  return { reasoning_effort: effort };
+}
+
+export function createOpenAiCompatibleProvider({
+  effortParam,
+}: {
+  effortParam: EffortParam;
+}): Provider {
+  return {
+    async chat(input: ChatInput): Promise<ChatOutput> {
+      const toolNames = input.tools.map((tool) => tool.name);
+      const messages = (system: string[]) => [
+        { role: "system", content: system.join("\n\n") },
+        ...input.messages,
+      ];
+
+      // `reasoning_effort`: the request's own "none" (thinking off), else the
+      // user's setting. A server that rejects it gets the request without it.
+      let effort: AiReasoning | Effort | undefined =
+        input.reasoning ?? input.effort;
+      const send = async (choice: AiToolChoice) => {
+        try {
+          return await withTools(choice);
+        } catch (error) {
+          if (
+            effort &&
+            error instanceof ProviderError &&
+            error.code === "bad-request" &&
+            /reasoning|thinking/i.test(`${error.message} ${error.detail ?? ""}`)
+          ) {
+            effort = undefined;
+            return await withTools(choice);
+          }
+          throw error;
+        }
+      };
+
+      const withTools = async (choice: AiToolChoice) =>
+        normalizeChatCompletion(
+          await request(input, "/chat/completions", {
+            method: "POST",
+            body: {
+              model: input.model,
+              messages: messages(input.system),
+              tools: input.tools.map((tool) => ({
+                type: "function",
+                function: {
+                  name: tool.name,
+                  description: tool.description,
+                  parameters: tool.inputSchema,
+                },
+              })),
+              tool_choice: choice,
+              ...effortField(effortParam, effort),
+              stream: false,
+            },
+          }),
+          toolNames,
+          input.model
+        );
+
+      try {
+        try {
+          return await send(input.toolChoice ?? "auto");
+        } catch (error) {
+          if (
+            input.toolChoice !== "required" ||
+            !(error instanceof ProviderError) ||
+            error.code !== "bad-request" ||
+            toolsUnsupported(error)
+          ) {
+            throw error;
+          }
+          // A server that cannot force a tool call: ask without forcing.
+          return await send("auto");
+        }
+      } catch (error) {
+        if (!toolsUnsupported(error)) throw error;
+      }
+
       const body = await request(input, "/chat/completions", {
         method: "POST",
         body: {
           model: input.model,
-          messages: messages(input.system),
-          tools: input.tools.map((tool) => ({
-            type: "function",
-            function: {
-              name: tool.name,
-              description: tool.description,
-              parameters: tool.inputSchema,
-            },
-          })),
-          tool_choice: "auto",
+          messages: messages([
+            ...input.system,
+            jsonModeInstructions(input.tools),
+          ]),
           stream: false,
         },
       });
       return normalizeChatCompletion(body, toolNames, input.model);
-    } catch (error) {
-      if (!toolsUnsupported(error)) throw error;
-    }
+    },
 
-    const body = await request(input, "/chat/completions", {
-      method: "POST",
-      body: {
-        model: input.model,
-        messages: messages([
-          ...input.system,
-          jsonModeInstructions(input.tools),
-        ]),
-        stream: false,
-      },
-    });
-    return normalizeChatCompletion(body, toolNames, input.model);
-  },
+    async listModels(endpoint: Endpoint): Promise<string[]> {
+      const body = (await request(endpoint, "/models", { method: "GET" })) as {
+        data?: { id?: unknown }[];
+      } | null;
+      return (
+        (body?.data ?? [])
+          .map((model) => model.id)
+          .filter((id): id is string => typeof id === "string")
+          // Gemini lists `models/gemini-…`; chat takes the bare name.
+          .map((id) => id.replace(/^models\//, ""))
+          .sort()
+      );
+    },
+  };
+}
 
-  async listModels(endpoint: Endpoint): Promise<string[]> {
-    const body = (await request(endpoint, "/models", { method: "GET" })) as {
-      data?: { id?: unknown }[];
-    } | null;
-    return (body?.data ?? [])
-      .map((model) => model.id)
-      .filter((id): id is string => typeof id === "string")
-      .sort();
-  },
-};
+export const openAiCompatibleProvider = createOpenAiCompatibleProvider({
+  effortParam: "reasoning_effort",
+});

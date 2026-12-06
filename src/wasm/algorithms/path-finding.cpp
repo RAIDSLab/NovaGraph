@@ -401,11 +401,11 @@ val bfs(igraph_integer_t src)
 
 val dfs(igraph_integer_t src)
 {
-    IGraphVectorInt order, order_out;
+    IGraphVectorInt order, order_out, parents;
 
     // With unreachable=false, igraph pads `order` / `order_out` with -1 for
     // vertices that were never reached; those entries must be skipped.
-    igraph_dfs(&globalGraph, src, IGRAPH_OUT, false, order.vec(), order_out.vec(), NULL, NULL, NULL, NULL, NULL);
+    igraph_dfs(&globalGraph, src, IGRAPH_OUT, false, order.vec(), order_out.vec(), parents.vec(), NULL, NULL, NULL, NULL);
 
     val result = val::object();
     val colorMap = val::object();
@@ -461,6 +461,28 @@ val dfs(igraph_integer_t src)
     result.set("mode", MODE_COLOR_SHADE_ERROR);
     data.set("nodesFound", (int)visited.size());
     data.set("subtrees", subtrees);
+
+    // The DFS tree in discovery order: treeNodes[i] is a vertex name and
+    // treeParents[i] the index of its parent in treeNodes (-1 for the root).
+    val treeNodes = val::array();
+    val treeParents = val::array();
+    std::unordered_map<int, int> position;
+    int tree_size = 0;
+    for (size_t i = 0; i < order.size(); ++i)
+    {
+        int node = order.at(i);
+        if (node < 0 || position.count(node))
+            continue;
+        int parent = parents.at(node);
+        auto found = position.find(parent);
+        position[node] = tree_size;
+        treeNodes.set(tree_size, igraph_get_name(node));
+        treeParents.set(tree_size, found == position.end() ? -1 : found->second);
+        ++tree_size;
+    }
+    data.set("treeNodes", treeNodes);
+    data.set("treeParents", treeParents);
+
     result.set("data", data);
     return result;
 }

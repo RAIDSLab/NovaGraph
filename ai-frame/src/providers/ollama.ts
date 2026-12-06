@@ -50,8 +50,9 @@ async function call(
     throw new ProviderError(
       response.status === 404 ? "bad-request" : "provider",
       response.status === 404
-        ? `${root} does not look like an Ollama server (no ${path}).`
-        : `Ollama answered ${response.status}.`
+        ? "This does not look like an Ollama server."
+        : `Ollama answered ${response.status}.`,
+      response.status === 404 ? `No ${path} at ${root}.` : null
     );
   }
   return response.json();

@@ -29,7 +29,10 @@ export function describeAlgorithm(
   algorithm: AlgorithmLike,
   compact = false
 ): string {
-  const parts = [`${algorithm.title}. ${algorithm.description}`];
+  const description = algorithm.description.trim();
+  const parts = [
+    `${algorithm.title}. ${description}${/[.!?]$/.test(description) ? "" : "."}`,
+  ];
   const questions = (algorithm.ai?.questions ?? []).slice(
     0,
     compact ? COMPACT_QUESTIONS : undefined
@@ -49,7 +52,7 @@ const TOOL_PREFIX = "run_";
 
 /**
  * Field every tool takes besides its own parameters: one sentence, in the
- * user's language, saying why this action answers the question. Shown to the
+ * English, saying why this action answers the question. Shown to the
  * user; never passed to the algorithm.
  */
 export const REASON_KEY = "reason";
@@ -57,7 +60,7 @@ export const REASON_KEY = "reason";
 export const reasonSchema: JsonSchema = {
   type: "string",
   description:
-    "One sentence in the user's language saying why this action answers the question, and naming anything the user still has to provide",
+    "One sentence in English saying why this action answers the question, and naming anything the user still has to provide",
 };
 
 export const algorithmToolName = (algorithmId: string) =>
@@ -238,15 +241,25 @@ export function normalizeAlgorithmCall(call: {
       ? (call.input as Record<string, unknown>)
       : {};
   const id = typeof input.algorithm === "string" ? input.algorithm : "";
+  // Small models also send `parameters` as a JSON string, or put the
+  // parameters next to `algorithm` instead of inside it: keep both.
+  let raw: unknown = input.parameters;
+  if (typeof raw === "string") {
+    try {
+      raw = JSON.parse(raw);
+    } catch {
+      raw = {};
+    }
+  }
   const parameters =
-    typeof input.parameters === "object" &&
-    input.parameters !== null &&
-    !Array.isArray(input.parameters)
-      ? (input.parameters as Record<string, unknown>)
+    typeof raw === "object" && raw !== null && !Array.isArray(raw)
+      ? (raw as Record<string, unknown>)
       : {};
+  const { algorithm: _a, parameters: _p, ...beside } = input;
+  delete beside[REASON_KEY];
   return {
     name: algorithmToolName(id.trim().toLowerCase().replace(/_/g, "-")),
-    input: { ...parameters, [REASON_KEY]: input[REASON_KEY] },
+    input: { ...beside, ...parameters, [REASON_KEY]: input[REASON_KEY] },
   };
 }
 

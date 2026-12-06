@@ -7,6 +7,7 @@ import type {
   SuccessQueryResult,
 } from "../helpers/KuzuQueryResultExtractor.types";
 import { readGraphRefresh, type GraphRefresh } from "../helpers/graph-refresh";
+import type { QueryCheck } from "../helpers/check-query";
 
 import { bindPageFlush } from "./bind-page-flush";
 import KuzuAsyncBaseService from "./KuzuAsyncBaseService";
@@ -30,6 +31,10 @@ import {
 
 // Re-export types for backward compatibility
 export type { DatabaseMetadata, DatabaseRecoveryCallback };
+
+/** A slow sync is not a corrupt file. Deleting on this used to wipe the graph. */
+const isSlowStorageError = (message: string) =>
+  /timeout|too large/i.test(message);
 
 export default class KuzuPersistentAsync extends KuzuAsyncBaseService {
   currentDatabaseName: string | null = null;
@@ -236,7 +241,10 @@ export default class KuzuPersistentAsync extends KuzuAsyncBaseService {
           failedDatabaseName = dbName;
         }
 
-        // If this was a timeout, connection error, or memory-related error, mark the database as problematic
+        // A slow load is not a corrupt file. Leave it on disk.
+        if (isSlowStorageError(lastError.message)) continue;
+
+        // If this was a connection or memory error, mark the database as problematic
         if (shouldTriggerRecovery(lastError.message)) {
           // Mark as problematic to avoid trying again
           markDatabaseAsProblematic(dbName);
@@ -759,6 +767,9 @@ export default class KuzuPersistentAsync extends KuzuAsyncBaseService {
         await this.recycleWorkerAfterMemoryError();
       }
 
+      // A slow read is not a broken file. Recovery would delete it.
+      if (isSlowStorageError(errorMessage)) throw error;
+
       // Check if this is a memory-related error
       if (this.currentDatabaseName && shouldTriggerRecovery(errorMessage)) {
         const failedDb = this.currentDatabaseName;
@@ -817,81 +828,116 @@ export default class KuzuPersistentAsync extends KuzuAsyncBaseService {
     }
 
     try {
-      // Use shorter timeout (5 seconds) to quickly detect memory issues
-      const result = await Promise.race([
-        this.sendMessage<{
-          success: true;
-          message: string;
-          metadata?: DatabaseMetadata;
-        }>("connectToDatabase", { dbName }),
-        new Promise<never>((_, reject) =>
-          setTimeout(
-            () =>
-              reject(
-                new Error(
-                  "Database connection timeout - database may be corrupted or too large"
-                )
-              ),
-            5000 // 5 second timeout for faster detection
-          )
-        ),
-      ]);
+      // A large saved graph can take more than a few seconds to sync out of
+      // IndexedDB. Timing out used to mark it problematic and delete it while
+      // that sync was still writing. Wait it out instead.
+      const connectPromise = this.sendMessage<{
+        success: true;
+        message: string;
+        metadata?: DatabaseMetadata;
+      }>("connectToDatabase", { dbName });
+      let result: {
+        success: true;
+        message: string;
+        metadata?: DatabaseMetadata;
+      };
+      try {
+        result = await Promise.race([
+          connectPromise,
+          new Promise<never>((_, reject) =>
+            setTimeout(
+              () =>
+                reject(
+                  new Error(
+                    "Database connection timeout - database may be corrupted or too large"
+                  )
+                ),
+              5000
+            )
+          ),
+        ]);
+      } catch (connectError) {
+        const connectMessage =
+          connectError instanceof Error
+            ? connectError.message
+            : String(connectError);
+        if (!isSlowStorageError(connectMessage)) throw connectError;
+        console.warn(
+          `[KuzuPersistentAsync] Connect to '${dbName}' is still loading from storage; waiting instead of deleting it.`
+        );
+        result = await connectPromise;
+      }
 
-      // After connection, try a lightweight health check query
+      // Count only. Omitting graphRefresh makes the worker dump the whole
+      // graph, which is what used to blow the timeout and delete the file.
+      const healthPromise = this.sendMessage("query", {
+        query: "MATCH (n) RETURN count(n) LIMIT 1",
+        autoSave: false,
+        graphRefresh: "none",
+      });
       try {
         await Promise.race([
-          this.sendMessage("query", {
-            query: "MATCH (n) RETURN count(n) LIMIT 1",
-            autoSave: false,
-          }),
+          healthPromise,
           new Promise<never>((_, reject) =>
             setTimeout(
               () =>
                 reject(
                   new Error("Health check timeout - database may be too large")
                 ),
-              3000 // 3 second timeout for health check
+              3000
             )
           ),
         ]);
       } catch (healthCheckError) {
-        // Health check failed, mark as problematic and disconnect
         const errorMsg =
           healthCheckError instanceof Error
             ? healthCheckError.message
             : String(healthCheckError);
-        console.warn(
-          `[KuzuPersistentAsync] Health check failed for '${dbName}':`,
-          errorMsg
-        );
-        markDatabaseAsProblematic(dbName);
-
-        // Try to disconnect
-        try {
-          await this.sendMessage("disconnectFromDatabase", {});
-        } catch {
-          // Ignore disconnect errors
-        }
-
-        // Try to delete the problematic database
-        try {
+        if (isSlowStorageError(errorMsg)) {
           console.warn(
-            `[KuzuPersistentAsync] Attempting to delete problematic database '${dbName}' after health check failure`
+            `[KuzuPersistentAsync] Health check is slow for '${dbName}'; keeping the saved database.`,
+            errorMsg
           );
-          await this.deleteDatabase(dbName);
-          console.log(
-            `[KuzuPersistentAsync] Successfully deleted problematic database '${dbName}'`
-          );
-        } catch (deleteError) {
+          await healthPromise.catch((error) => {
+            console.warn(
+              `[KuzuPersistentAsync] Health check for '${dbName}' finished after the wait:`,
+              error
+            );
+          });
+        } else {
           console.warn(
-            `[KuzuPersistentAsync] Failed to delete problematic database '${dbName}':`,
-            deleteError
+            `[KuzuPersistentAsync] Health check failed for '${dbName}':`,
+            errorMsg
+          );
+          markDatabaseAsProblematic(dbName);
+
+          // Try to disconnect
+          try {
+            await this.sendMessage("disconnectFromDatabase", {});
+          } catch {
+            // Ignore disconnect errors
+          }
+
+          // Try to delete the problematic database
+          try {
+            console.warn(
+              `[KuzuPersistentAsync] Attempting to delete problematic database '${dbName}' after health check failure`
+            );
+            await this.deleteDatabase(dbName);
+            console.log(
+              `[KuzuPersistentAsync] Successfully deleted problematic database '${dbName}'`
+            );
+          } catch (deleteError) {
+            console.warn(
+              `[KuzuPersistentAsync] Failed to delete problematic database '${dbName}':`,
+              deleteError
+            );
+          }
+
+          throw new Error(
+            `Database '${dbName}' failed health check: ${errorMsg}`
           );
         }
-
-        throw new Error(
-          `Database '${dbName}' failed health check: ${errorMsg}`
-        );
       }
 
       await this.resetGraphState();
@@ -918,6 +964,9 @@ export default class KuzuPersistentAsync extends KuzuAsyncBaseService {
         `[KuzuPersistentAsync] Failed to connect to database '${dbName}':`,
         errorMessage
       );
+
+      // Slow IndexedDB sync is not corruption. Recovery deletes the file.
+      if (isSlowStorageError(errorMessage)) throw error;
 
       // If connection fails, mark as problematic and try to recover
       if (shouldTriggerRecovery(errorMessage)) {
@@ -954,6 +1003,14 @@ export default class KuzuPersistentAsync extends KuzuAsyncBaseService {
 
       throw error;
     }
+  }
+
+  /**
+   * Check one statement without running it, in the worker.
+   */
+  async checkQuery(query: string): Promise<QueryCheck> {
+    super.checkInitialization();
+    return this.sendMessage<QueryCheck>("checkQuery", { query });
   }
 
   /**

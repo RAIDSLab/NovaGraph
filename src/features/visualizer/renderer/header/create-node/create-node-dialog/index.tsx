@@ -66,7 +66,7 @@ export default function CreateNodeDialog({
     <Dialog open={open} onOpenChange={onClose}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>Create Node</DialogTitle>
+          <DialogTitle>Create node</DialogTitle>
           <DialogDescription>
             Choose a node schema, then provide values for its fields
           </DialogDescription>

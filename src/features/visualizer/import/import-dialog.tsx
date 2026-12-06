@@ -100,6 +100,8 @@ const ImportContent = observer(
     });
 
     const handleOnSubmit = async () => {
+      // Importing creates a workspace and switches to it.
+      if (!(await store.confirmLeave())) return;
       await importFile({ values: inputResults, controller: store.controller });
     };
 
@@ -144,12 +146,24 @@ const ImportContent = observer(
                   key={index}
                   input={input}
                   value={inputResults[input.key]?.value}
-                  onChange={(value) =>
+                  onChange={(value) => {
                     setInputResults((prev) => ({
                       ...prev,
                       [input.key]: value,
-                    }))
-                  }
+                    }));
+                    void option
+                      .onInputChange?.(input.key, value)
+                      .then((derived) => {
+                        if (!derived) return;
+                        // Skip if the input changed again in the meantime.
+                        setInputResults((prev) =>
+                          prev[input.key]?.value === value.value
+                            ? { ...prev, ...derived }
+                            : prev
+                        );
+                      })
+                      .catch(() => undefined);
+                  }}
                 />
               ))}
             </div>

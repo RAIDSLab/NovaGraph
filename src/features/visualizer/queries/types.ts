@@ -15,6 +15,12 @@ export interface QueryVisualizationResult {
   nodeColor?: Float32Array;
   nodeSize?: Float32Array;
   mode: number;
+  /** Text from a `_label` column, keyed by node id. */
+  nodeLabels?: Record<string, string>;
+  /** Raw `_score` range, shown in the legend. */
+  scoreRange?: [number, number];
+  /** `_group` values by colour index, shown in the legend. */
+  groupNames?: string[];
   queryData: ExecuteQueryResult;
 }
 

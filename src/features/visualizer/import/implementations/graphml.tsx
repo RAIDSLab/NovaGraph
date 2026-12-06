@@ -13,6 +13,9 @@ import {
 import { parseGraphML } from "~/lib/parseGraphML";
 import { refuseImportOverBudget } from "~/features/visualizer/scale-budget";
 
+/** Direction each chosen file declares, read once by the validator. */
+const declaredDirection = new WeakMap<File, boolean>();
+
 const validateGraphML = async (file: File | undefined) => {
   if (!file) {
     return {
@@ -23,7 +26,7 @@ const validateGraphML = async (file: File | undefined) => {
 
   try {
     const text = await file.text();
-    parseGraphML(text);
+    declaredDirection.set(file, parseGraphML(text).suggestedDirected);
     return { success: true };
   } catch (error) {
     return {
@@ -40,7 +43,7 @@ export const ImportGraphML: ImportOption = {
   icon: FileCode2,
   title: "Import GraphML File",
   description:
-    "Upload a GraphML (.graphml / .xml) file containing nodes and edges. Node ids and edge source/target attributes become the graph topology; <data> key values are imported as properties. The directedness switch overrides edgedefault when set.",
+    "Upload a GraphML (.graphml / .xml) file containing nodes and edges. Node ids and edge source/target attributes become the graph topology; <data> key values are imported as properties. Choosing a file sets the Directed Graph switch from its edgedefault; flip the switch afterwards to override it.",
   previewTitle: "GraphML Format Preview",
   previewDescription: "Minimal GraphML with nodes, edges, and attributes",
   preview: GraphMLPreview,
@@ -74,6 +77,18 @@ export const ImportGraphML: ImportOption = {
       validator: validateGraphML,
     }),
   ],
+  // The file's edgedefault sets the Directed Graph switch; the user can still
+  // flip it before importing.
+  onInputChange: async (key, result) => {
+    const file = result.value;
+    if (key !== "graphml" || !result.success || !(file instanceof File)) {
+      return undefined;
+    }
+    const directed =
+      declaredDirection.get(file) ??
+      parseGraphML(await file.text()).suggestedDirected;
+    return { isDirected: { value: directed, success: true } };
+  },
   handler: async ({
     values,
     controller,

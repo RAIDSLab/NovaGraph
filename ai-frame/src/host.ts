@@ -1,4 +1,5 @@
 import {
+  type AiPlanLimits,
   AI_FRAME_CONNECT,
   AI_PROTOCOL_VERSION,
   type AiRequest,
@@ -7,7 +8,7 @@ import {
 
 import type { KeyStore } from "./key-store";
 import type { RequestGate } from "./limits";
-import { ProviderError, type Provider } from "./providers/types";
+import { EFFORTS, ProviderError, type Provider } from "./providers/types";
 
 type ChatRequest = Extract<AiRequest, { type: "chat" }>;
 
@@ -21,6 +22,14 @@ export type FrameHostDeps = {
   /** Clock for call latency; injectable for tests. */
   now?: () => number;
   onTheme?: (theme: "light" | "dark") => void;
+  /** The app switched model or effort; the settings page shows it. */
+  onSelected?: () => void;
+  /** A local CLI's plan usage (see AiStatus.limits); none when absent. */
+  limitsFor?: (active: {
+    baseUrl: string;
+    apiKey: string | null;
+    model: string;
+  }) => Promise<AiPlanLimits | null>;
 };
 
 /**
@@ -57,6 +66,10 @@ export function isValidChat(request: ChatRequest): boolean {
         isString(tool.description) &&
         typeof tool.inputSchema === "object"
     ) &&
+    (request.toolChoice === undefined ||
+      request.toolChoice === "auto" ||
+      request.toolChoice === "required") &&
+    (request.reasoning === undefined || request.reasoning === "none") &&
     Array.isArray(request.messages) &&
     request.messages.length > 0 &&
     request.messages.every(
@@ -72,12 +85,39 @@ export function createFrameHost(options: FrameHostDeps) {
   const deps = { ...options, now: options.now ?? (() => performance.now()) };
   const running = new Map<string, AbortController>();
 
-  const postStatus = (saved = false) =>
+  /** Plan usage last seen, per CLI (the part of a local CLI model before ":"). */
+  const limits = new Map<string, AiPlanLimits>();
+  const cliOf = (model: string | null) => (model ?? "").split(":")[0];
+
+  const statusNow = () => {
+    const status = deps.store.status();
+    const known =
+      status.provider === "cli" ? limits.get(cliOf(status.model)) : undefined;
+    return known ? { ...status, limits: known } : status;
+  };
+
+  const postStatus = (saved = false) => {
     deps.post({
       type: "status",
-      status: deps.store.status(),
+      status: statusNow(),
       ...(saved ? { saved: true } : {}),
     });
+    void refreshLimits();
+  };
+
+  /** Ask for a local CLI's plan usage; post the status again if it changed. */
+  async function refreshLimits() {
+    const active = deps.store.activeProvider();
+    if (!active || active.provider !== "cli" || !deps.limitsFor) return;
+    const fresh = await deps.limitsFor(active).catch(() => null);
+    if (!fresh) return;
+    const key = cliOf(active.model);
+    const before = JSON.stringify(limits.get(key) ?? null);
+    limits.set(key, fresh);
+    if (JSON.stringify(fresh) !== before) {
+      deps.post({ type: "status", status: statusNow() });
+    }
+  }
 
   async function chat(request: ChatRequest) {
     const fail = (
@@ -96,12 +136,14 @@ export function createFrameHost(options: FrameHostDeps) {
     if (!isValidChat(request)) {
       return fail("bad-request", "Malformed request");
     }
+    if (deps.store.expireIfIdle()) postStatus();
     const active = deps.store.activeProvider();
     if (!active) {
       return fail("not-configured", "Choose a model in AI settings first");
     }
+    deps.store.markUsed();
     const size = new TextEncoder().encode(JSON.stringify(request)).length;
-    const rejected = deps.gate.enter(size);
+    const rejected = deps.gate.enter(request.id, size);
     if (rejected) {
       const messages = {
         "too-large": "The request is too large",
@@ -122,8 +164,16 @@ export function createFrameHost(options: FrameHostDeps) {
         system: request.system,
         tools: request.tools,
         messages: request.messages,
+        toolChoice: request.toolChoice,
+        reasoning: request.reasoning,
+        effort: active.effort,
         signal: abort.signal,
       });
+      if (active.provider === "cli" && output.limits) {
+        limits.set(cliOf(output.model ?? active.model), output.limits);
+        limits.set(cliOf(active.model), output.limits);
+        deps.post({ type: "status", status: statusNow() });
+      }
       deps.post({
         type: "result",
         id: request.id,
@@ -136,6 +186,9 @@ export function createFrameHost(options: FrameHostDeps) {
           stopReason: output.stopReason,
           latencyMs: Math.round(deps.now() - started),
           toolCallCount: output.toolCallCount,
+          contextTokens:
+            output.contextTokens ??
+            deps.store.contextFor(active.provider, active.model),
         },
       });
     } catch (error) {
@@ -150,7 +203,7 @@ export function createFrameHost(options: FrameHostDeps) {
       }
     } finally {
       running.delete(request.id);
-      deps.gate.leave();
+      deps.gate.leave(request.id);
     }
   }
 
@@ -161,6 +214,18 @@ export function createFrameHost(options: FrameHostDeps) {
         case "status":
           postStatus();
           return;
+        case "select": {
+          const effort =
+            request.effort === null || EFFORTS.includes(request.effort)
+              ? request.effort
+              : undefined;
+          if (typeof request.model === "string" && effort !== undefined) {
+            if (deps.store.select(request.model, effort)) deps.onSelected?.();
+          }
+          // The current status either way: the app shows what applies.
+          postStatus();
+          return;
+        }
         case "theme":
           if (request.theme === "light" || request.theme === "dark") {
             deps.onTheme?.(request.theme);
@@ -168,6 +233,7 @@ export function createFrameHost(options: FrameHostDeps) {
           return;
         case "cancel":
           running.get(request.id)?.abort();
+          deps.gate.leave(request.id);
           return;
         case "chat":
           await chat(request);

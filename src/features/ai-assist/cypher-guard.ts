@@ -1,8 +1,9 @@
 import { structureProblems, type StructureSchema } from "./cypher-structure";
+
 import {
   maskStringsAndComments,
   splitStatementRanges,
-} from "~/features/visualizer/queries/ensure-cypher-limit";
+} from "~/features/visualizer/queries/cypher-text";
 
 export type DraftInspection =
   | { ok: true; query: string }
@@ -176,9 +177,6 @@ function stripFence(text: string): string {
   return (fenced ? fenced[1] : text).trim();
 }
 
-/** Backtick-quoted identifiers are names, not keywords. */
-const maskQuotedIdentifiers = (text: string) => text.replace(/`[^`]*`/g, " ");
-
 /**
  * Decide whether a drafted query may be offered to the user. Exactly one
  * statement is allowed, it must be a read (start with MATCH, OPTIONAL MATCH,
@@ -208,7 +206,9 @@ export function inspectCypherDraft(
   }
 
   const query = statements[0];
-  const cleaned = maskQuotedIdentifiers(maskStringsAndComments(query));
+  // Strings, comments and backtick-quoted names are blanked: they are data
+  // and names, not keywords.
+  const cleaned = maskStringsAndComments(query);
   const word = /[A-Za-z_][A-Za-z0-9_]*/g;
   let first: string | null = null;
   let match: RegExpExecArray | null;
@@ -238,7 +238,7 @@ export function inspectCypherDraft(
   const problems = [
     ...pathProblems,
     ...(schema ? schemaProblems(cleaned, schema) : []),
-    ...structureProblems(cleaned, schema),
+    ...structureProblems(cleaned, schema, query),
   ];
   if (problems.length > 0) {
     return {
@@ -248,5 +248,77 @@ export function inspectCypherDraft(
       handOver: pathProblems.length === 0,
     };
   }
-  return { ok: true, query };
+  return { ok: true, query: orderByReturnedAliases(query) };
+}
+
+/** Splits at top-level commas (not inside brackets, braces or parentheses). */
+function topLevelParts(text: string): string[] {
+  const parts: string[] = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c === "(" || c === "[" || c === "{") depth++;
+    else if (c === ")" || c === "]" || c === "}") depth--;
+    else if (c === "," && depth === 0) {
+      parts.push(text.slice(start, i));
+      start = i + 1;
+    }
+  }
+  parts.push(text.slice(start));
+  return parts;
+}
+
+const AGGREGATE = /\b(count|sum|avg|min|max|collect)\s*\(/i;
+const squash = (text: string) => text.replace(/\s+/g, "").toLowerCase();
+
+/**
+ * After `RETURN DISTINCT` or a RETURN with an aggregate, Kuzu sorts only by
+ * returned columns: `RETURN a.name AS node, count(n) AS d ORDER BY d, a.name`
+ * fails with "Variable a is not in scope". Small models rarely repair this,
+ * so an ORDER BY item that repeats a returned expression is rewritten to
+ * that expression's alias. Nothing else changes.
+ */
+export function orderByReturnedAliases(query: string): string {
+  const masked = maskStringsAndComments(query);
+  const returnAt = [...masked.matchAll(/\bRETURN\b/gi)].at(-1)?.index;
+  if (returnAt === undefined) return query;
+  const orderMatch = /\bORDER\s+BY\b/i.exec(masked.slice(returnAt));
+  if (!orderMatch) return query;
+  const orderAt = returnAt + orderMatch.index;
+  const orderBody = orderAt + orderMatch[0].length;
+  const tail = /\b(SKIP|LIMIT)\b/i.exec(masked.slice(orderBody));
+  const orderEnd = tail ? orderBody + tail.index : masked.length;
+  const returned = masked.slice(returnAt + "RETURN".length, orderAt);
+  if (!/^\s*DISTINCT\b/i.test(returned) && !AGGREGATE.test(returned))
+    return query;
+  const aliases = new Map<string, string>();
+  let offset = returnAt + "RETURN".length;
+  for (const part of topLevelParts(returned)) {
+    const text = query.slice(offset, offset + part.length);
+    offset += part.length + 1;
+    const m =
+      /^\s*(?:DISTINCT\s+)?([\s\S]+?)\s+AS\s+([A-Za-z_][A-Za-z0-9_]*)\s*$/i.exec(
+        text
+      );
+    if (m) aliases.set(squash(m[1]), m[2]);
+  }
+  if (!aliases.size) return query;
+  let changed = false;
+  let pos = orderBody;
+  const items = topLevelParts(masked.slice(orderBody, orderEnd)).map((part) => {
+    const text = query.slice(pos, pos + part.length);
+    pos += part.length + 1;
+    const m =
+      /^(\s*)([\s\S]+?)(\s+(?:ASC|DESC|ASCENDING|DESCENDING))?(\s*)$/i.exec(
+        text
+      );
+    const alias = m && aliases.get(squash(m[2]));
+    if (!m || !alias || squash(m[2]) === alias.toLowerCase()) return text;
+    changed = true;
+    return `${m[1]}${alias}${m[3] ?? ""}${m[4]}`;
+  });
+  return changed
+    ? query.slice(0, orderBody) + items.join(",") + query.slice(orderEnd)
+    : query;
 }

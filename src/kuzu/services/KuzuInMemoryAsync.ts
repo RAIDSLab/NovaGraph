@@ -8,6 +8,7 @@ import type {
   SuccessQueryResult,
 } from "../helpers/KuzuQueryResultExtractor.types";
 import { readGraphRefresh, type GraphRefresh } from "../helpers/graph-refresh";
+import type { QueryCheck } from "../helpers/check-query";
 
 import { bindPageFlush } from "./bind-page-flush";
 import KuzuAsyncBaseService from "./KuzuAsyncBaseService";
@@ -305,6 +306,14 @@ export default class KuzuInMemoryAsync extends KuzuAsyncBaseService {
 
       throw error;
     }
+  }
+
+  /**
+   * Check one statement without running it, in the worker.
+   */
+  async checkQuery(query: string): Promise<QueryCheck> {
+    super.checkInitialization();
+    return this.sendMessage<QueryCheck>("checkQuery", { query });
   }
 
   /**

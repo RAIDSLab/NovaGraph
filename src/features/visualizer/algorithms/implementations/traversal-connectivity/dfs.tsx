@@ -1,12 +1,9 @@
-import {
-  useDynamicRowHeight,
-  type RowComponentProps,
-} from "react-window";
+import { useMemo } from "react";
 
 import { createGraphAlgorithm, type GraphAlgorithmResult } from "../types";
 import { AlgorithmOutputShell } from "../../components/algorithm-output-shell";
-import { ClickableNodeLabel } from "../../components/clickable-node-label";
-import { VirtualizedListPanel } from "../../components/virtualized-list-panel";
+import { buildDfsTree } from "../../components/dfs-tree";
+import { DfsTreeView } from "../../components/dfs-tree-view";
 
 import { createAlgorithmSelectInput } from "~/features/visualizer/inputs";
 import { dfsSliceSteps } from "~/features/visualizer/layer-slice";
@@ -16,7 +13,7 @@ export const dfs = createGraphAlgorithm<DFSOutputData>({
   id: "dfs",
   title: "Depth-First Search",
   description:
-    "Traverses the graph from a source by exploring as far as possible along one branch before backtracking. It continues until all nodes are visited.",
+    "Traverses the graph from a source by exploring as far as possible along one branch before backtracking. It continues until every node reachable from the source is visited.",
   ai: {
     questions: [
       "Explore as deep as possible from one node before backtracking",
@@ -38,18 +35,21 @@ export const dfs = createGraphAlgorithm<DFSOutputData>({
   buildSliceSteps: dfsSliceSteps,
 });
 
-const isEmptySubtree = (tree: string[]) => {
-  if (!tree || tree.length === 0) return true;
-  if (tree.length === 1 && tree[0] === "") return true;
-  return false;
-};
-
 function DFS(props: GraphAlgorithmResult<DFSOutputData>) {
-  const { source, nodesFound, subtrees } = props.data;
+  const { source, nodesFound, treeNodes, treeParents } = props.data;
+  const tree = useMemo(
+    () => buildDfsTree(treeNodes, treeParents),
+    [treeNodes, treeParents]
+  );
+  const rootBranches = tree.children[0]?.length ?? 0;
 
-  const rowHeight = useDynamicRowHeight({
-    defaultRowHeight: 48,
-  });
+  const stats: [string, number | string][] = [
+    ["Source", source],
+    ["Nodes found", nodesFound],
+    ["Branches from source", rootBranches],
+    ["Max depth", tree.maxDepth],
+    ["Leaves", tree.leafCount],
+  ];
 
   return (
     <AlgorithmOutputShell
@@ -59,125 +59,54 @@ function DFS(props: GraphAlgorithmResult<DFSOutputData>) {
             ✓ DFS completed successfully
           </p>
 
-          <div className="flex flex-col gap-1.5 text-sm">
-            <div className="flex items-start justify-between gap-4">
-              <span className="text-typography-secondary">Source:</span>
-              <span className="min-w-0 text-right font-medium text-typography-primary break-words">
-                {source}
-              </span>
-            </div>
-            <div className="flex items-start justify-between gap-4">
-              <span className="text-typography-secondary">Nodes Found:</span>
-              <span className="min-w-0 text-right font-medium text-typography-primary break-words">
-                {nodesFound}
-              </span>
-            </div>
-            <div className="flex items-start justify-between gap-4">
-              <span className="text-typography-secondary">
-                Number of Subtrees:
-              </span>
-              <span className="min-w-0 text-right font-medium text-typography-primary break-words">
-                {subtrees.length}
-              </span>
-            </div>
+          <div className="flex flex-wrap gap-x-6 gap-y-1 text-sm">
+            {stats.map(([name, value]) => (
+              <div key={name} className="flex min-w-0 items-baseline gap-1.5">
+                <span className="text-typography-secondary">{name}:</span>
+                <span className="min-w-0 font-medium text-typography-primary break-words">
+                  {value}
+                </span>
+              </div>
+            ))}
           </div>
         </>
       }
       body={
-        <div className="flex min-h-0 flex-1 flex-col gap-3 border-t border-t-border pt-3 isolate">
-          <h3 className="shrink-0 font-semibold">Subtrees</h3>
-          <VirtualizedListPanel
-            rowComponent={DFSSubtreeRowComponent}
-            rowCount={subtrees.length + 1}
-            rowHeight={rowHeight}
-            rowProps={{ subtrees }}
-          />
+        <div className="flex min-h-0 flex-1 flex-col border-t border-t-border pt-3">
+          {tree.labels.length === 0 ? (
+            <p className="text-sm text-typography-secondary">
+              No tree to show. Run DFS again to load it.
+            </p>
+          ) : (
+            <DfsTreeView key={`${source}-${tree.labels.length}`} tree={tree} />
+          )}
         </div>
       }
       footer={
         <ul className="text-typography-secondary text-sm list-disc list-inside space-y-1">
-            <li>
-              Depth-First Search (DFS) explores as deep as possible along each
-              path from <span className="font-medium">{source}</span> before
-              backtracking and continuing with other branches.
-            </li>
-            <li>
-              It's used to uncover{" "}
-              <span className="font-medium">
-                connectivity, traversal order, and graph structure
-              </span>
-              , forming a DFS forest if the graph isn't fully connected.
-            </li>
-            <li>
-              <span className="font-medium">{nodesFound}</span> nodes were
-              visited, forming{" "}
-              <span className="font-medium">{subtrees.length}</span> subtree
-              {subtrees.length !== 1 ? "s" : ""} in total.
-            </li>
-            <li>
-              Each subtree shows the sequence of nodes explored before
-              backtracking from root to leaves.
-            </li>
-            <li>
-              DFS does{" "}
-              <span className="font-medium">not guarantee shortest paths</span>,
-              but reveals how the graph can be reached through recursive
-              exploration.
-            </li>
-          </ul>
+          <li>
+            Depth-First Search (DFS) explores as deep as possible along each
+            path from <span className="font-medium">{source}</span> before
+            backtracking and continuing with other branches.
+          </li>
+          <li>
+            The tree shows which node first reached each node.{" "}
+            <span className="font-medium">{nodesFound}</span> nodes were
+            reached, the deepest at depth{" "}
+            <span className="font-medium">{tree.maxDepth}</span>.
+          </li>
+          <li>
+            A row with arrows is a chain where each node has one child. The
+            leaves of a node are grouped in one row.
+          </li>
+          <li>
+            DFS does{" "}
+            <span className="font-medium">not guarantee shortest paths</span>:
+            the depth of a node in this tree can be larger than its distance
+            from the source. Use BFS for distances.
+          </li>
+        </ul>
       }
     />
-  );
-}
-
-function DFSSubtreeRowComponent({
-  index,
-  style,
-  subtrees,
-}: RowComponentProps<{
-  subtrees: DFSOutputData["subtrees"];
-}>) {
-  if (index === 0) {
-    return (
-      <div key={index} className="grid grid-cols-3 bg-tabdock" style={style}>
-        <span className="font-semibold text-sm px-3 py-1.5">Subtree Index</span>
-        <span className="col-span-2 font-semibold text-sm px-3 py-1.5">
-          Nodes in Subtree
-        </span>
-      </div>
-    );
-  }
-
-  const subtree = subtrees[index - 1];
-  return (
-    <div
-      key={index}
-      className="grid grid-cols-3 not-odd:bg-neutral-low/50"
-      style={style}
-    >
-      <span className="font-semibold px-3 py-1.5">{subtree.num}</span>
-      {isEmptySubtree(subtree.tree) ? (
-        <span className="col-span-2 flex gap-1 overflow-x-auto font-semibold px-3 py-1.5">
-          <div className="py-1.5">
-            <span className="px-3 py-1.5 rounded-md text-nowrap bg-critical-low">
-              Empty Subtree
-            </span>
-          </div>
-        </span>
-      ) : (
-        <span className="col-span-2 flex gap-1 overflow-x-auto font-semibold px-3 py-1.5">
-          {subtree.tree.map((tree, i) => (
-            <div key={`${index}-${i}-${tree}`} className="py-1.5">
-              <ClickableNodeLabel
-                label={tree}
-                variant="chip"
-                className="text-nowrap"
-              />
-              {i < subtree.tree.length - 1 && <span>→</span>}
-            </div>
-          ))}
-        </span>
-      )}
-    </div>
   );
 }

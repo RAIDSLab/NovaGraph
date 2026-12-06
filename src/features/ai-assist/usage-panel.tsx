@@ -1,18 +1,17 @@
-import { Download, Gauge, Trash2 } from "lucide-react";
+import { Download, Trash2 } from "lucide-react";
 import { observer } from "mobx-react-lite";
 
-import type { AiCallMeta } from "../../../shared/ai-protocol";
+import type {
+  AiCallMeta,
+  AiPlanWindow,
+  AiStatus,
+} from "../../../shared/ai-protocol";
 
 import { aiAssist } from "./ai-assist-store";
-import type { UsageEntry } from "./usage-log";
 
 import { Button } from "~/components/ui/button";
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "~/components/ui/popover";
 import { downloadFile } from "~/features/visualizer/export/utils";
+import { cn } from "~/lib/utils";
 
 const n = (value: number) => value.toLocaleString();
 export const seconds = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
@@ -27,92 +26,197 @@ export function describeCall(call: AiCallMeta) {
   return `${tokens} · ${seconds(call.latencyMs)}`;
 }
 
-const OUTCOME_LABEL: Record<UsageEntry["outcome"], string> = {
-  algorithm: "algorithm",
-  cypher: "query",
-  message: "reply",
-  explanation: "explanation",
-  plan: "plan",
-  error: "error",
-  cancelled: "cancelled",
-};
+/** `12.3k` for counts in the chat input's footer. */
+export const compact = (value: number) =>
+  value >= 1_000_000
+    ? `${(value / 1_000_000).toFixed(1)}M`
+    : value >= 10_000
+      ? `${Math.round(value / 1000)}k`
+      : value >= 1000
+        ? `${(value / 1000).toFixed(1)}k`
+        : String(value);
+
+/** Tokens over a list of model calls; unreported counts add nothing. */
+export function callTotals(calls: readonly AiCallMeta[]) {
+  let input = 0;
+  let output = 0;
+  let cached = 0;
+  let reported = 0;
+  for (const call of calls) {
+    if (!call.usage) continue;
+    reported += 1;
+    input += call.usage.inputTokens ?? 0;
+    output += call.usage.outputTokens ?? 0;
+    cached += call.usage.cacheReadTokens ?? 0;
+  }
+  return { calls: calls.length, reported, input, output, cached };
+}
+
+/** "resets in 2 h 10 min" / "resets Fri 14:00". */
+export function resetLabel(at: number | null) {
+  if (at === null) return "";
+  const ms = at - Date.now();
+  if (ms <= 0) return "resets now";
+  const minutes = Math.round(ms / 60_000);
+  if (minutes < 60) return `resets in ${minutes} min`;
+  if (minutes < 24 * 60) {
+    const h = Math.floor(minutes / 60);
+    const m = minutes % 60;
+    return `resets in ${h} h${m ? ` ${m} min` : ""}`;
+  }
+  return `resets ${new Date(at).toLocaleString(undefined, {
+    weekday: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+  })}`;
+}
+
+/** From here the footer shows usage numbers, not just the ring. */
+export const USAGE_WARN_PERCENT = 70;
+
+export const level = (percent: number) =>
+  percent >= 90
+    ? "text-critical"
+    : percent >= USAGE_WARN_PERCENT
+      ? "text-warn"
+      : "text-primary";
+
+function WindowRow({ window }: { window: AiPlanWindow }) {
+  return (
+    <div className="space-y-1">
+      <div className="flex justify-between gap-2">
+        <span className="text-typography-primary">{window.label} limit</span>
+        <span className="tabular-nums">{window.usedPercent}% used</span>
+      </div>
+      <div className="h-1.5 overflow-hidden rounded-full bg-neutral-low">
+        <div
+          className={cn(
+            "h-full rounded-full bg-current",
+            level(window.usedPercent)
+          )}
+          style={{ width: `${Math.min(100, window.usedPercent)}%` }}
+        />
+      </div>
+      {window.resetsAt !== null && (
+        <p className="text-typography-tertiary">
+          {resetLabel(window.resetsAt)}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** Plan limits a local CLI reports (usually 5-hour first); none for APIs. */
+export function planWindows(status: AiStatus): AiPlanWindow[] {
+  return status.provider === "cli" ? (status.limits?.windows ?? []) : [];
+}
 
 /**
- * Totals and recent requests, recorded locally, behind a button in the AI
- * tab header. Entries hold model, token counts, timing and outcome only,
- * never the question or the answer.
+ * Plan limits, this conversation's tokens and the request log, which is
+ * recorded in this browser only and holds model, token counts, timing and
+ * outcome, never the question or the answer.
  */
-const UsageButton = observer(() => {
+export const UsageDetails = observer(function UsageDetails({
+  status,
+  calls,
+}: {
+  status: AiStatus;
+  calls: readonly AiCallMeta[];
+}) {
   const entries = aiAssist.usage;
   const t = aiAssist.usageTotals;
+  const here = callTotals(calls);
+  const windows = planWindows(status);
 
   return (
-    <Popover>
-      <PopoverTrigger asChild>
-        <Button
-          variant="ghost"
-          size="icon"
-          className="size-8"
-          title="Usage"
-          aria-label="Usage"
-        >
-          <Gauge className="size-4" />
-        </Button>
-      </PopoverTrigger>
-      <PopoverContent align="end" className="w-80 space-y-3 text-xs">
-        <p className="text-sm font-medium text-typography-primary">Usage</p>
+    <>
+      {windows.length > 0 && (
+        <section className="space-y-2">
+          <p className="text-sm font-medium text-typography-primary">
+            Plan usage
+            {status.limits?.plan && (
+              <span className="ml-1.5 font-normal text-typography-tertiary">
+                {status.limits.plan}
+              </span>
+            )}
+          </p>
+          {windows.map((window) => (
+            <WindowRow key={window.label} window={window} />
+          ))}
+          <p className="text-typography-tertiary">
+            As the CLI reports it; updated after each answer.
+          </p>
+        </section>
+      )}
+      <section
+        className={cn(
+          "space-y-1.5",
+          windows.length > 0 && "border-t border-border pt-3"
+        )}
+      >
+        <p className="text-sm font-medium text-typography-primary">
+          This conversation
+        </p>
+        {here.calls === 0 ? (
+          <p>No requests yet.</p>
+        ) : (
+          <dl className="grid grid-cols-2 gap-x-3 gap-y-0.5">
+            <dt>Model calls</dt>
+            <dd className="text-right tabular-nums">{n(here.calls)}</dd>
+            <dt>Input tokens</dt>
+            <dd className="text-right tabular-nums">
+              {n(here.input)}
+              {here.cached > 0 && ` (${n(here.cached)} cached)`}
+            </dd>
+            <dt>Output tokens</dt>
+            <dd className="text-right tabular-nums">{n(here.output)}</dd>
+            {here.reported < here.calls && (
+              <>
+                <dt>Calls without counts</dt>
+                <dd className="text-right tabular-nums">
+                  {n(here.calls - here.reported)}
+                </dd>
+              </>
+            )}
+          </dl>
+        )}
+      </section>
+      <section className="space-y-1.5 border-t border-border pt-3">
+        <p className="text-sm font-medium text-typography-primary">
+          All requests in this browser
+        </p>
         {entries.length === 0 ? (
-          <p className="text-typography-secondary">No requests yet.</p>
+          <p>No requests yet.</p>
         ) : (
           <>
-            <dl className="grid grid-cols-2 gap-x-3 gap-y-0.5 text-typography-secondary">
+            <dl className="grid grid-cols-2 gap-x-3 gap-y-0.5">
               <dt>Requests / model calls</dt>
-              <dd className="text-right">
+              <dd className="text-right tabular-nums">
                 {n(t.requests)} / {n(t.calls)}
               </dd>
               <dt>Input tokens</dt>
-              <dd className="text-right">{n(t.inputTokens)}</dd>
+              <dd className="text-right tabular-nums">{n(t.inputTokens)}</dd>
               <dt>Output tokens</dt>
-              <dd className="text-right">{n(t.outputTokens)}</dd>
+              <dd className="text-right tabular-nums">{n(t.outputTokens)}</dd>
               <dt>Cache read / write</dt>
-              <dd className="text-right">
+              <dd className="text-right tabular-nums">
                 {n(t.cacheReadTokens)} / {n(t.cacheWriteTokens)}
               </dd>
               <dt>Errors</dt>
-              <dd className="text-right">{n(t.errors)}</dd>
+              <dd className="text-right tabular-nums">{n(t.errors)}</dd>
               <dt>Format problems</dt>
-              <dd className="text-right">{n(t.violations)}</dd>
+              <dd className="text-right tabular-nums">{n(t.violations)}</dd>
               <dt>Requests with a result</dt>
-              <dd className="text-right">{n(t.resultsShared)}</dd>
+              <dd className="text-right tabular-nums">{n(t.resultsShared)}</dd>
               {t.unreported > 0 && (
                 <>
                   <dt>No token counts</dt>
-                  <dd className="text-right">{n(t.unreported)}</dd>
+                  <dd className="text-right tabular-nums">{n(t.unreported)}</dd>
                 </>
               )}
             </dl>
-            <ul className="max-h-48 space-y-1 overflow-y-auto border-t border-border pt-2 text-typography-secondary">
-              {entries.slice(0, 20).map((entry) => (
-                <li key={entry.id} className="flex justify-between gap-2">
-                  <span
-                    className="truncate"
-                    title={`${entry.model ?? ""} · ${new Date(entry.at).toLocaleString()}`}
-                  >
-                    {OUTCOME_LABEL[entry.outcome]}
-                    {entry.detail ? ` (${entry.detail})` : ""}
-                  </span>
-                  <span className="shrink-0 tabular-nums">
-                    {entry.inputTokens === null ? "–" : n(entry.inputTokens)} /{" "}
-                    {entry.outputTokens === null ? "–" : n(entry.outputTokens)}
-                  </span>
-                </li>
-              ))}
-            </ul>
           </>
         )}
-        <p className="text-typography-tertiary">
-          Recorded in this browser only. No questions or answers are stored.
-        </p>
         {entries.length > 0 && (
           <div className="flex gap-2">
             <Button
@@ -141,9 +245,7 @@ const UsageButton = observer(() => {
             </Button>
           </div>
         )}
-      </PopoverContent>
-    </Popover>
+      </section>{" "}
+    </>
   );
 });
-
-export default UsageButton;

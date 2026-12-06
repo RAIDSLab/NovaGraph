@@ -16,10 +16,9 @@ export type Explanation = {
 };
 
 const STEPS_HEADING =
-  /(?:\b(?:next steps?|suggested next steps?|what to (?:look at|do) next)|下一步)\s*[:：]/i;
-/\b(?:next steps?|suggested next steps?|what to (?:look at|do) next|下一步)\s*[:：]/i;
+  /\b(?:next steps?|suggested next steps?|what to (?:look at|do) next)\s*:/i;
 const FINDINGS_HEADING =
-  /(?:\b(?:key (?:observations|findings)|observations|findings)|主要发现|发现)\s*[:：]/i;
+  /\b(?:key (?:observations|findings)|observations|findings)\s*:/i;
 
 /** `- a - b`, or one item per line, into items. */
 function bulletItems(text: string): string[] {
@@ -88,7 +87,7 @@ export const explainTool: AiToolDefinition = {
       summary: {
         type: "string",
         description:
-          "Two or three sentences in the user's language answering the question from the result",
+          "Two or three sentences in English answering the question from the result",
       },
       findings: {
         type: "array",
@@ -110,7 +109,7 @@ export const explainTool: AiToolDefinition = {
             question: {
               type: "string",
               description:
-                "The request to send if the user clicks, written as the user would ask it, answerable with this app's algorithms or a query",
+                "The request to send if the user clicks, written as the user would ask it, that this workspace can carry out (a query only when query_tool is available)",
             },
           },
           required: ["label", "question"],

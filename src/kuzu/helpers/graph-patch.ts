@@ -10,9 +10,8 @@ type QueryResultLike = {
   successQueries?: { objects?: QueryRow[] }[];
 };
 
-export function returnedEntity(result: QueryResultLike): QueryRow | null {
-  const row = result.successQueries?.[0]?.objects?.[0];
-  if (!row) return null;
+/** The node or relationship a result row carries, as a column or as the row itself. */
+function rowEntity(row: QueryRow): QueryRow | null {
   const nested = Object.values(row).find(
     (value) =>
       value != null &&
@@ -22,6 +21,11 @@ export function returnedEntity(result: QueryResultLike): QueryRow | null {
   if (nested && typeof nested === "object") return nested as QueryRow;
   if ("_id" in row) return row;
   return null;
+}
+
+export function returnedEntity(result: QueryResultLike): QueryRow | null {
+  const row = result.successQueries?.[0]?.objects?.[0];
+  return row ? rowEntity(row) : null;
 }
 
 function kuzuId(value: unknown): string | null {
@@ -60,38 +64,43 @@ export function graphNodeFromResult(
   return node;
 }
 
-export function graphEdgeFromResult(
-  result: QueryResultLike,
-  hint: { source: string; target: string; tableName: string }
-): GraphEdge {
-  const entity = returnedEntity(result);
-  const attributes: Record<string, unknown> = {};
-  if (entity) {
-    for (const [key, value] of Object.entries(entity)) {
-      if (
-        key === "_id" ||
-        key === "_label" ||
-        key === "_src" ||
-        key === "_dst"
-      ) {
-        continue;
+/**
+ * Every relationship the result returned, one per row across all of its
+ * statements, with the endpoints it is stored with (`_src` → `_dst`).
+ */
+export function graphEdgesFromResult(result: QueryResultLike): GraphEdge[] {
+  const edges: GraphEdge[] = [];
+  for (const query of result.successQueries ?? []) {
+    for (const row of query.objects ?? []) {
+      const entity = rowEntity(row);
+      const source = entity && kuzuId(entity._src);
+      const target = entity && kuzuId(entity._dst);
+      if (!entity || !source || !target) continue;
+
+      const attributes: Record<string, unknown> = {};
+      for (const [key, value] of Object.entries(entity)) {
+        if (
+          key === "_id" ||
+          key === "_label" ||
+          key === "_src" ||
+          key === "_dst"
+        ) {
+          continue;
+        }
+        attributes[key] = value;
       }
-      attributes[key] = value;
+      const edge: GraphEdge = {
+        source,
+        target,
+        tableName: typeof entity._label === "string" ? entity._label : "",
+      };
+      if (Object.keys(attributes).length > 0) {
+        edge.attributes = attributes as GraphEdge["attributes"];
+      }
+      edges.push(edge);
     }
   }
-
-  const edge: GraphEdge = {
-    source: (entity && kuzuId(entity._src)) || hint.source,
-    target: (entity && kuzuId(entity._dst)) || hint.target,
-    tableName:
-      entity && typeof entity._label === "string"
-        ? entity._label
-        : hint.tableName,
-  };
-  if (Object.keys(attributes).length > 0) {
-    edge.attributes = attributes as GraphEdge["attributes"];
-  }
-  return edge;
+  return edges;
 }
 
 export function patchCreatedNode(
@@ -129,69 +138,35 @@ export function patchDeletedNode(
   };
 }
 
-export function patchCreatedEdge(
+/**
+ * Make the cache hold exactly `next` as the `tableName` edges between two
+ * nodes: those from `a` to `b` and, on an undirected graph, from `b` to `a`.
+ * Edge writes read or return every such edge, so after a create, update or
+ * delete the cache matches what the database stores between the pair, also
+ * when it held parallel edges or none. `next` takes the place of the first
+ * edge it replaces, so list order stays stable.
+ */
+export function replaceEdgesBetween(
   cache: GraphSnapshotState,
-  edge: GraphEdge
+  pair: { a: string; b: string; tableName: string; directed: boolean },
+  next: GraphEdge[]
 ): GraphSnapshotState {
-  return { ...cache, edges: [...cache.edges, edge] };
-}
+  const { a, b, tableName, directed } = pair;
+  const between = (edge: GraphEdge) =>
+    edge.tableName === tableName &&
+    ((edge.source === a && edge.target === b) ||
+      (!directed && edge.source === b && edge.target === a));
 
-export function patchDeletedEdge(
-  cache: GraphSnapshotState,
-  source: string,
-  target: string,
-  tableName: string
-): GraphSnapshotState {
-  let removed = false;
-  return {
-    ...cache,
-    edges: cache.edges.filter((edge) => {
-      if (
-        removed ||
-        edge.source !== source ||
-        edge.target !== target ||
-        edge.tableName !== tableName
-      ) {
-        return true;
-      }
-      removed = true;
-      return false;
-    }),
-  };
-}
-
-export function patchUpdatedEdge(
-  cache: GraphSnapshotState,
-  source: string,
-  target: string,
-  tableName: string,
-  next: GraphEdge | null
-): GraphSnapshotState {
-  if (!next) return cache;
-  if (
-    !cache.edges.some(
-      (edge) =>
-        edge.source === source &&
-        edge.target === target &&
-        edge.tableName === tableName
-    )
-  ) {
-    return { ...cache, edges: [...cache.edges, next] };
+  const edges: GraphEdge[] = [];
+  let placed = false;
+  for (const edge of cache.edges) {
+    if (!between(edge)) {
+      edges.push(edge);
+    } else if (!placed) {
+      edges.push(...next);
+      placed = true;
+    }
   }
-  let replaced = false;
-  return {
-    ...cache,
-    edges: cache.edges.map((edge) => {
-      if (
-        replaced ||
-        edge.source !== source ||
-        edge.target !== target ||
-        edge.tableName !== tableName
-      ) {
-        return edge;
-      }
-      replaced = true;
-      return next;
-    }),
-  };
+  if (!placed) edges.push(...next);
+  return { ...cache, edges };
 }
