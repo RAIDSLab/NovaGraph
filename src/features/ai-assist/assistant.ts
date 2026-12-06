@@ -50,9 +50,10 @@ import {
 } from "./query-patterns";
 import {
   MAX_READS,
+  MAX_READS_CAP,
   READ_TOOL_NAME,
+  buildReadTool,
   readReadRequest,
-  readTool,
 } from "./tools/read-tool";
 import {
   conversationSection,
@@ -70,6 +71,7 @@ import {
   type FocusNode,
   type HistoryTurn,
   type MessageContext,
+  type Meter,
 } from "./prompt-format";
 import type { NodeLike } from "./resolve-node";
 import { routingCheck } from "./routing-check";
@@ -79,7 +81,9 @@ import {
   CUSTOM_RESULT_GUIDANCE,
   OUTDATED_RESULT_GUIDANCE,
   PLAN_MODE_RULES,
+  rulesFor,
   withRequestResult,
+  type PromptStyle,
 } from "./rules";
 import {
   buildAlgorithmTools,
@@ -119,7 +123,13 @@ import {
 } from "./tools/request-result-tool";
 import { interpretAlgorithmCall, type AlgorithmProposal } from "./validate";
 
-export type AssistRules = { base: string; baseCompact: string; cypher: string };
+export type AssistRules = {
+  base: string;
+  baseCompact: string;
+  /** Needed only for the descriptive style. */
+  baseDescriptive?: string;
+  cypher: string;
+};
 
 export type AssistContext<T extends AlgorithmLike = AlgorithmLike> = {
   rules: AssistRules;
@@ -133,6 +143,18 @@ export type AssistContext<T extends AlgorithmLike = AlgorithmLike> = {
   persistent: boolean;
   /** Use the short rules, for small local models with little context. */
   compact: boolean;
+  /**
+   * How the rules are written; without it, "compact" or "full" by
+   * `compact`. With "descriptive", `compact` should be false.
+   */
+  style?: PromptStyle;
+  /**
+   * The rules v38 harness changes (default on): rules the app's checks
+   * enforce left out, a read cap the model spends as it chooses, and a
+   * budget line after reads and on repairs. Off reproduces v37 behaviour
+   * for an evaluation baseline. Compact rules never use them.
+   */
+  lean?: boolean;
   /** One `run_algorithm` tool (the default) or one tool per algorithm. */
   algorithmTools?: AlgorithmToolMode;
   /** Earlier turns of this conversation, oldest first: all of them. */
@@ -510,6 +532,36 @@ function systemExamples(context: AssistContext): string | null {
   return all.split("\n\n").slice(0, GENERAL_EXAMPLES).join("\n\n");
 }
 
+/** The rules style for this context. */
+export function promptStyle(context: AssistContext): PromptStyle {
+  return context.style ?? (context.compact ? "compact" : "full");
+}
+
+/** Reads allowed for one question: fixed for small models, a cap otherwise. */
+export const maxReads = (context: AssistContext) =>
+  isLean(context) ? MAX_READS_CAP : MAX_READS;
+
+/** Whether the v38 harness changes apply; see `AssistContext.lean`. */
+export const isLean = (context: AssistContext) =>
+  context.lean !== false && promptStyle(context) !== "compact";
+
+/** What the calls for this question have used so far, for the model. */
+function meterOf(trace: AssistTrace, extra: Partial<Meter> = {}): Meter {
+  const sum = (key: "inputTokens" | "outputTokens") => {
+    const values = trace.calls
+      .map((c) => c.usage?.[key])
+      .filter((v): v is number => typeof v === "number");
+    return values.length ? values.reduce((a, b) => a + b, 0) : null;
+  };
+  return {
+    calls: trace.calls.length,
+    inputTokens: sum("inputTokens"),
+    outputTokens: sum("outputTokens"),
+    seconds: trace.calls.reduce((s, c) => s + c.latencyMs, 0) / 1000,
+    ...extra,
+  };
+}
+
 /**
  * Everything sent to the model, laid out by prompt-format. Tools and the
  * rules pack come first; they change with the workspace mode and with what
@@ -523,7 +575,19 @@ export function buildRequest(
   context: AssistContext
 ): ChatRequest {
   const withQueries = queriesAvailable(context);
-  const base = context.compact ? context.rules.baseCompact : context.rules.base;
+  const style = promptStyle(context);
+  const descriptive = style === "descriptive";
+  if (descriptive && !context.rules.baseDescriptive) {
+    throw new Error("The descriptive rules were not given.");
+  }
+  const base = rulesFor(
+    style === "compact"
+      ? context.rules.baseCompact
+      : descriptive
+        ? context.rules.baseDescriptive!
+        : context.rules.base,
+    isLean(context) ? style : "compact"
+  );
   const requestable = offeredResults(context).length > 0;
   // Cloud models get a fixed prefix the provider can cache: every tool the
   // workspace can ever offer, and the same rules, whatever is shared or on
@@ -531,8 +595,9 @@ export function buildRequest(
   // Compact (local) prompts keep the evaluated conditional form: with the
   // request_result lines always in, a 4B model routed more paths to Cypher.
   const stable = context.compact !== true;
+  // The descriptive rules describe request_result themselves.
   const rules = [
-    requestable || stable
+    !descriptive && (requestable || stable)
       ? withRequestResult(base, context.compact === true)
       : base,
   ];
@@ -547,15 +612,21 @@ export function buildRequest(
   const edgeTableNames = context.graph.edgeTables.map((t) => t.tableName);
   // Before the Cypher rules: read last, it pulled built-in questions to
   // custom code (rules v24).
-  if (custom) rules.push(CUSTOM_ALGORITHM_ROUTING);
+  // Routing advice; the descriptive rules state the facts it rests on.
+  if (custom && !descriptive) rules.push(CUSTOM_ALGORITHM_ROUTING);
   if (custom && edgeTableNames.length > 1) rules.push(CUSTOM_ALGORITHM_TABLES);
   if (withQueries) {
-    rules.push(cypherRules(context.rules.cypher, context.graph));
+    rules.push(
+      cypherRules(
+        rulesFor(context.rules.cypher, isLean(context) ? style : "compact"),
+        context.graph
+      )
+    );
     tools.push(cypherTool);
   }
   const shared = sharedResult(context);
   if (shared || stable) tools.push(explainTool);
-  if (shared?.read || stable) tools.push(readTool);
+  if (shared?.read || stable) tools.push(buildReadTool(maxReads(context)));
   // Only the short form: the writing rules go with the second request that
   // writes the code (see the draft_algorithm handling below).
   if (custom) tools.push(buildAlgorithmSpecTool(edgeTableNames));
@@ -1205,7 +1276,7 @@ export async function runAssist<T extends AlgorithmLike>(
         message: "The model tried to read a result it was not given.",
       };
     }
-    if (reads >= MAX_READS) {
+    if (reads >= maxReads(context)) {
       trace.violations.push("too-many-reads");
       return {
         kind: "error",
@@ -1225,7 +1296,21 @@ export async function runAssist<T extends AlgorithmLike>(
     messages = [
       ...messages,
       { role: "assistant", content: readCallMessage(wanted) },
-      { role: "user", content: readResultMessage(answer, MAX_READS - reads) },
+      {
+        role: "user",
+        content: readResultMessage(
+          answer,
+          maxReads(context) - reads,
+          isLean(context)
+            ? meterOf(trace, {
+                reads: {
+                  left: maxReads(context) - reads,
+                  of: maxReads(context),
+                },
+              })
+            : undefined
+        ),
+      },
     ];
     reply = await call(chat, { ...request, messages }, trace, onStage, "model");
   }
@@ -1741,7 +1826,10 @@ export async function runAssist<T extends AlgorithmLike>(
               question,
               draft.query,
               problem,
-              messageContext(context, question)
+              messageContext(context, question),
+              isLean(context)
+                ? meterOf(trace, { repairsLeft: repairLimit - trace.repairs })
+                : undefined
             ),
           },
         ],

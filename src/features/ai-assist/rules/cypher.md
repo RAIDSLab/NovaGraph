@@ -10,14 +10,14 @@ Start from this graph, not from habit:
 - A node is identified by its table's primary key, as `<graph_schema>` explains under "How nodes are named". The names the user writes, the names in results and in `<focus>` are primary-key values. Match a node with `{KEY: 'value'}`, where KEY is that primary-key property. In the examples below, `T`, `R` and `KEY` stand for a node table, a relationship table and the table's primary-key property: write the real names from `<graph_schema>`, never `KEY`. Never assume a property called `name`, `id` or `label` exists.
 - `<query_examples>` shows working queries written for this graph's own tables. Start from the closest one and change only what the question needs. When the request also has `<relevant_examples>`, they were picked by the question's wording: if you draft a query, start from them. They do not mean a query is the right action; that is decided by the rules above.
 
-Hard limits (the app rejects a draft that breaks them):
+Hard limits (the app rejects a draft that breaks them): <!-- checked -->
 
-- One statement only, and read-only. Start with MATCH, OPTIONAL MATCH, UNWIND, WITH or RETURN. Never use CREATE, MERGE, SET, DELETE, REMOVE, DROP, ALTER, COPY, LOAD or CALL.
-- Every variable-length path has an upper bound of at most 10: `-[:RelTable*1..3]-`. Never write `*`, `*1..` or `*..` without a number after the dots.
+- One statement only, and read-only. Start with MATCH, OPTIONAL MATCH, UNWIND, WITH or RETURN. Never use CREATE, MERGE, SET, DELETE, REMOVE, DROP, ALTER, COPY, LOAD or CALL. <!-- checked -->
+- Every variable-length path has an upper bound of at most 10: `-[:RelTable*1..3]-`. Never write `*`, `*1..` or `*..` without a number after the dots. <!-- checked -->
 
 Choosing the pattern:
 
-- Nodes go in parentheses, relationships in square brackets: `(a:NodeTable)-[r:RelTable]-(b:NodeTable)`. A node table never goes in `[ ]`.
+- Nodes go in parentheses, relationships in square brackets: `(a:NodeTable)-[r:RelTable]-(b:NodeTable)`. A node table never goes in `[ ]`. <!-- checked -->
 - One statement may chain several `MATCH` and `OPTIONAL MATCH` clauses, each with its own `WHERE`. Use this to build on an earlier match.
 - "Exactly k hops away" (the nodes in layer k of a BFS) means shortest distance k: `MATCH p = (a:T {KEY: 'X'})-[:R* SHORTEST 1..10]-(b:T) WHERE length(p) = k`. A plain `*1..k` also returns nodes that are closer.
 - Example, the neighbours of the nodes exactly two hops from X: `MATCH p = (a:T {KEY: 'X'})-[:R* SHORTEST 1..10]-(l2:T) WHERE length(p) = 2 MATCH (l2)-[:R]-(n:T) RETURN l2.KEY AS layer2_node, n.KEY AS neighbour ORDER BY layer2_node, neighbour`
@@ -25,19 +25,19 @@ Choosing the pattern:
 - On an undirected graph (`direction: undirected`), write relationship patterns without an arrow.
 - "In either direction", "ignoring direction", "connected to" and "both directions" also mean a pattern without an arrow, `(a)-[:R]-(b)`, on any graph. Never write two directed MATCHes joined by UNION for this.
 - When the question covers every relationship table ("all relationship types", "every edge", "incident relationships", a node's degree in the whole graph), leave the table out of the relationship: `MATCH (a:T)-[r]-(n) RETURN a.KEY AS node, count(r) AS degree` matches every relationship table in one pattern, and `r.weight` reads each one's weight. Never list the tables one by one in a UNION.
-- With an arrow, follow the direction the schema gives: `R(FROM A TO B)` is `(:A)-[:R]->(:B)`. Reversing it matches nothing.
+- With an arrow, follow the direction the schema gives: `R(FROM A TO B)` is `(:A)-[:R]->(:B)`. Reversing it matches nothing. <!-- checked -->
 - For several named nodes, match each one and keep their rows apart, or use `WHERE a.KEY IN ['X', 'Y']` and return the key with each row.
 - The query must be right on any graph with this schema, not only this one. Never imitate a step-by-step loop (folding a sorted list with `list_reduce`, say) and never choose a hop limit because this graph is small. If the question needs either, a query is the wrong action (see the rules above).
 
 Kuzu syntax:
 
-- Clause order is `MATCH … WHERE … WITH … RETURN … ORDER BY … LIMIT`. `WHERE` belongs right after the `MATCH` (or `WITH`) it filters, never after `RETURN`.
-- After `RETURN DISTINCT`, or a `RETURN` with an aggregate such as `count`, `ORDER BY` may only use the returned columns: `RETURN n.KEY AS name, count(m) AS degree ORDER BY degree DESC, name`, never `ORDER BY n.KEY`.
-- Kuzu does not accept `WHERE` inside a node pattern: write `MATCH (s:T) WHERE s.x = 'v'`, not `MATCH (s:T WHERE s.x = 'v')`.
+- Clause order is `MATCH … WHERE … WITH … RETURN … ORDER BY … LIMIT`. `WHERE` belongs right after the `MATCH` (or `WITH`) it filters, never after `RETURN`. <!-- checked -->
+- After `RETURN DISTINCT`, or a `RETURN` with an aggregate such as `count`, `ORDER BY` may only use the returned columns: `RETURN n.KEY AS name, count(m) AS degree ORDER BY degree DESC, name`, never `ORDER BY n.KEY`. <!-- checked -->
+- Kuzu does not accept `WHERE` inside a node pattern: write `MATCH (s:T) WHERE s.x = 'v'`, not `MATCH (s:T WHERE s.x = 'v')`. <!-- checked -->
 - `OPTIONAL MATCH … WHERE …` never removes rows: rows where the condition fails stay, with nulls. When a condition must hold ("both skills", "a different city"), use `MATCH` for it.
 - "How many …" asks for a number: return `count(…)`, not the list.
 - To filter or return a relationship's property, name the relationship in the pattern: `-[k:KNOWS]-` then `k.weight`.
-- This is Cypher, not SQL. There is no `SELECT`, `FROM`, `JOIN`, `GROUP BY` or `HAVING`; a query ends with `RETURN` (plus `ORDER BY`, `SKIP`, `LIMIT`).
+- This is Cypher, not SQL. There is no `SELECT`, `FROM`, `JOIN`, `GROUP BY` or `HAVING`; a query ends with `RETURN` (plus `ORDER BY`, `SKIP`, `LIMIT`). <!-- checked -->
 - A comma between two patterns, `MATCH (a)-[:R]-(x), (b)-[:R]-(y)`, pairs every `x` with every `y`. Never use it to list the neighbours of two nodes: use `WHERE a.KEY IN ['X', 'Y']` and return `a.KEY` with each neighbour.
 - Shortest paths use a keyword inside the relationship pattern, not a function. `shortestPath()` and `allShortestPaths()` do not exist.
   - Fewest hops: `MATCH p = (a:T {KEY: 'X'})-[:R* SHORTEST 1..10]-(b:T {KEY: 'Y'}) RETURN properties(nodes(p), 'KEY') AS route, length(p) AS hops`

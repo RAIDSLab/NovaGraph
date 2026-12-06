@@ -11,6 +11,7 @@ import {
 import { AiFrameClient, type FrameProblem } from "./frame-client";
 import type { AlgorithmToolMode } from "./tools/algorithm-tools";
 import type { QueryExampleMode } from "./assistant";
+import { PROMPT_STYLES, type PromptStyle } from "./rules";
 import { totals, UsageLog, type UsageEntry } from "./usage-log";
 
 function browserStorage(): Storage | null {
@@ -61,6 +62,34 @@ export function readQueryExampleMode(
     return "both";
   }
 }
+
+/**
+ * Which rules style a model gets, by tier: "auto" (the default: the compact
+ * rules for local models, the full rules for cloud models), or one style
+ * for every model. Set in localStorage to compare; see `PromptStyle`.
+ */
+export const PROMPT_STYLE_KEY = "novagraph.ai-assist.prompt-style";
+
+export type PromptStyleSetting = "auto" | PromptStyle;
+
+export function readPromptStyle(
+  storage: Pick<Storage, "getItem"> | null
+): PromptStyleSetting {
+  try {
+    const value = storage?.getItem(PROMPT_STYLE_KEY);
+    return PROMPT_STYLES.includes(value as PromptStyle)
+      ? (value as PromptStyle)
+      : "auto";
+  } catch {
+    return "auto";
+  }
+}
+
+/** The style for a model of this tier. */
+export const styleFor = (
+  setting: PromptStyleSetting,
+  local: boolean
+): PromptStyle => (setting === "auto" ? (local ? "compact" : "full") : setting);
 
 /**
  * Who may write custom algorithms (tier 3): "all" (the default: local and
@@ -158,6 +187,7 @@ class AiAssistStore {
     readQueryExampleMode(browserStorage());
   readonly customAlgorithms: CustomAlgorithmMode =
     readCustomAlgorithmMode(browserStorage());
+  readonly promptStyle: PromptStyleSetting = readPromptStyle(browserStorage());
   readonly client: AiFrameClient | null;
   private readonly log = new UsageLog(browserStorage());
 

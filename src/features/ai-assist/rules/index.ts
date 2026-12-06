@@ -1,4 +1,5 @@
 import baseCompact from "./base-compact.md?raw";
+import baseDescriptive from "./base-descriptive.md?raw";
 import base from "./base.md?raw";
 import cypher from "./cypher.md?raw";
 
@@ -6,9 +7,46 @@ import cypher from "./cypher.md?raw";
  * Bump when the wording changes in a way that could change behaviour, and
  * re-run the evaluation sets in dev/ai-eval.
  */
-export const RULES_VERSION = 37;
+export const RULES_VERSION = 38;
 
-export const RULES = { base, baseCompact, cypher };
+export const RULES = { base, baseCompact, baseDescriptive, cypher };
+
+/**
+ * How the rules are written (rules v38):
+ * - "full": the complete rules, for cloud models.
+ * - "compact": the short rules, for small local models with little context.
+ * - "descriptive": a description of the app and its tools with no strategy
+ *   (no decision order, no routing rules), for strong models that may do
+ *   better with less prescribed. Evaluated per model tier.
+ */
+export type PromptStyle = "full" | "compact" | "descriptive";
+
+export const PROMPT_STYLES: readonly PromptStyle[] = [
+  "full",
+  "compact",
+  "descriptive",
+];
+
+/**
+ * Lines that end with this marker state a rule the app's own checks enforce
+ * (cypher-guard, cypher-structure), each with a message that names the fix.
+ * The full and descriptive prompts leave them out and let a rejected draft's
+ * problem teach the model; the compact prompt keeps them, since small models
+ * repair poorly (rules v38).
+ */
+const CHECKED = / ?<!-- checked -->$/;
+
+/** The rules for a style, with or without the checked lines. */
+export function rulesFor(text: string, style: PromptStyle): string {
+  const lines = text.split("\n");
+  return (
+    style === "compact"
+      ? lines.map((line) => line.replace(CHECKED, ""))
+      : lines.filter((line) => !CHECKED.test(line))
+  )
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n");
+}
 
 /**
  * Sent right after the base rules (not after the Cypher rules, where it was

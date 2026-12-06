@@ -3,7 +3,7 @@ import { makeAutoObservable, observable, runInAction } from "mobx";
 import type { AiStatus } from "../../../shared/ai-protocol";
 import { customAlgorithmId } from "../custom-algorithms/as-algorithm";
 
-import { aiAssist, customAlgorithmsAllowed } from "./ai-assist-store";
+import { aiAssist, customAlgorithmsAllowed, styleFor } from "./ai-assist-store";
 import {
   newTrace,
   runAssist,
@@ -1589,6 +1589,7 @@ class ConversationStore {
       return entry;
     };
 
+    const style = styleFor(aiAssist.promptStyle, status.local);
     try {
       const outcome = await runAssist(
         text,
@@ -1597,7 +1598,8 @@ class ConversationStore {
           algorithms: input.algorithms,
           graph: input.graph,
           persistent: input.persistent,
-          compact: status.local,
+          compact: style === "compact",
+          style,
           algorithmTools: aiAssist.algorithmTools,
           queryExamples: aiAssist.queryExamples,
           customAlgorithms: customAlgorithmsAllowed(

@@ -18,13 +18,14 @@
  *              <question> … </question>
  *              plus <previous_draft> / <problem> / <task> on a repair,
  *              <read_result> / <task> after a read, and
- *              <routing_check> / <task> after the routing check
+ *              <routing_check> / <task> after the routing check;
+ *              <budget> after a read and on a repair (format v15)
  *
  * The rules pack describes these tags to the model, so change both together
  * and bump PROMPT_FORMAT_VERSION.
  */
 
-export const PROMPT_FORMAT_VERSION = 14;
+export const PROMPT_FORMAT_VERSION = 15;
 
 const TAGS = [
   "workspace",
@@ -44,6 +45,7 @@ const TAGS = [
   "task",
   "read_result",
   "routing_check",
+  "budget",
   // The generated-algorithm prompt's own sections.
   "graph",
   "previous_code",
@@ -270,16 +272,61 @@ export function readCallMessage(request: object): string {
   return `read_result ${JSON.stringify(request)}`;
 }
 
-export function readResultMessage(text: string, readsLeft: number): string {
+/**
+ * What answering this question has used so far, shown to the model after a
+ * read and on a repair (format v15): the model sees its budget and decides
+ * what is worth another call.
+ */
+export type Meter = {
+  /** Model calls made for this question so far. */
+  calls: number;
+  /** Summed over those calls; null when the provider reported none. */
+  inputTokens: number | null;
+  outputTokens: number | null;
+  /** Provider time of those calls. */
+  seconds: number;
+  reads?: { left: number; of: number };
+  /** Corrections still allowed after the one being asked for. */
+  repairsLeft?: number;
+};
+
+const count = (n: number) => n.toLocaleString("en-US");
+
+export function meterText(meter: Meter): string {
+  const tokens =
+    meter.inputTokens === null && meter.outputTokens === null
+      ? ""
+      : `, ${count(meter.inputTokens ?? 0)} input and ${count(meter.outputTokens ?? 0)} output tokens`;
+  return [
+    `This question so far: ${meter.calls} model call${meter.calls === 1 ? "" : "s"}${tokens}, ${meter.seconds.toFixed(1)} s.`,
+    meter.reads
+      ? `Reads left: ${meter.reads.left} of ${meter.reads.of}.`
+      : null,
+    meter.repairsLeft === undefined
+      ? null
+      : `Corrections left after this one: ${meter.repairsLeft}.`,
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
+export function readResultMessage(
+  text: string,
+  readsLeft: number,
+  meter?: Meter
+): string {
   return [
     section("read_result", escapeSection(text)),
+    meter ? section("budget", meterText(meter)) : null,
     section(
       "task",
       readsLeft > 0
         ? "Answer the <question> above with one tool call. Call read_result again only if you still need entries that are missing."
         : "No more reads are allowed for this question. Answer the <question> above now with one tool call, using what you have."
     ),
-  ].join("\n\n");
+  ]
+    .filter((part): part is string => part !== null)
+    .join("\n\n");
 }
 
 export function resultSection(
@@ -326,17 +373,21 @@ export function repairMessage(
   question: string,
   draft: string,
   error: string,
-  context: MessageContext = {}
+  context: MessageContext = {},
+  meter?: Meter
 ): string {
   return [
     questionMessage(question, context),
     section("previous_draft", escapeSection(draft)),
     section("problem", escapeSection(error)),
+    meter ? section("budget", meterText(meter)) : null,
     section(
       "task",
       "The previous draft was rejected for the reason above. Call draft_cypher again with a corrected query."
     ),
-  ].join("\n\n");
+  ]
+    .filter((part): part is string => part !== null)
+    .join("\n\n");
 }
 
 /** A tool call echoed as the assistant message before a follow-up. */
