@@ -1,10 +1,12 @@
 import { useDynamicRowHeight, type RowComponentProps } from "react-window";
+import { useMemo, useState } from "react";
+
 import { ClickableNodeLabel } from "../../components/clickable-node-label";
+import { PathTableHeader, PathTableRow } from "../../components/path-table";
+import { ReachSummary } from "../../components/reach-summary";
 import { ResultsSearchInput } from "../../components/results-search-input";
 import { VirtualizedListPanel } from "../../components/virtualized-list-panel";
 import { WhatThisMeansSection } from "../../components/what-this-means-section";
-import { useMemo, useState } from "react";
-
 import { createGraphAlgorithm, type GraphAlgorithmResult } from "../types";
 
 import InputComponent, {
@@ -16,8 +18,15 @@ import { dijkstraAToAllSliceSteps } from "~/features/visualizer/layer-slice";
 import type { DijkstraAToAllOutputData } from "~/igraph/algorithms/PathFinding/IgraphDijkstraAtoAll";
 
 export const dijkstraAToAll = createGraphAlgorithm<DijkstraAToAllOutputData>({
+  id: "dijkstra-a-all",
   title: "Dijkstra (A to All)",
   description: "Finds the shortest path from one node to all other nodes",
+  ai: {
+    questions: [
+      "How far is every node from a given start node?",
+      "Single-source shortest paths from one node",
+    ],
+  },
   inputs: [
     createAlgorithmSelectInput({
       id: "dijkstra-a-to-all-start-node",
@@ -39,7 +48,7 @@ function DijkstraAToAll(props: GraphAlgorithmResult<DijkstraAToAllOutputData>) {
   const [search, setSearch] = useState("");
 
   const rowHeight = useDynamicRowHeight({
-    defaultRowHeight: 48,
+    defaultRowHeight: 44,
   });
 
   const showWeightsInput = createSwitchInput({
@@ -77,41 +86,57 @@ function DijkstraAToAll(props: GraphAlgorithmResult<DijkstraAToAllOutputData>) {
       </p>
 
       {/* Paths */}
-      <div className="flex min-h-0 flex-1 flex-col gap-3 border-t border-t-border pt-3 isolate">
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-          <h3 className="shrink-0 font-semibold">Traversal Paths</h3>
-          <div className="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-3">
-            <ResultsSearchInput
-              value={search}
-              onChange={setSearch}
-              placeholder="Search targets..."
-              resultCount={filteredPaths.length}
-              totalCount={paths.length}
-              className="sm:max-w-56 sm:flex-none"
-            />
-            <div className="flex items-center gap-2">
-              <span className="text-sm">Show Weight:</span>
-              <InputComponent
-                input={showWeightsInput}
-                value={showWeight.value}
-                onChange={setShowWeight}
+      {/* Table, and on wide screens a summary in the space beside it. */}
+      <div className="flex min-h-0 flex-1 gap-6 border-t border-t-border pt-3">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 isolate">
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+            <h3 className="shrink-0 font-semibold">Traversal Paths</h3>
+            <div className="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-3">
+              <ResultsSearchInput
+                value={search}
+                onChange={setSearch}
+                placeholder="Search targets..."
+                resultCount={filteredPaths.length}
+                totalCount={paths.length}
+                className="sm:max-w-56 sm:flex-none"
               />
+              <div className="flex items-center gap-2">
+                <span className="text-sm">Show Weight:</span>
+                <InputComponent
+                  input={showWeightsInput}
+                  value={showWeight.value}
+                  onChange={setShowWeight}
+                />
+              </div>
             </div>
           </div>
+          {paths.length === 0 ? (
+            <p className="text-sm text-typography-secondary">
+              No other node can be reached from{" "}
+              <ClickableNodeLabel label={source} variant="inline" /> along the
+              edge directions: it has no outgoing edges, or they lead nowhere
+              new. Pick a start node with outgoing edges.
+            </p>
+          ) : filteredPaths.length === 0 ? (
+            <p className="text-sm text-typography-secondary">
+              No paths match your search.
+            </p>
+          ) : (
+            <VirtualizedListPanel
+              rowComponent={DijkstraSingleSourcePathRowComponent}
+              rowCount={filteredPaths.length + 1}
+              rowHeight={rowHeight}
+              rowProps={{
+                showWeight: showWeight.value ?? false,
+                paths: filteredPaths,
+              }}
+            />
+          )}
         </div>
-        {filteredPaths.length === 0 ? (
-          <p className="text-sm text-typography-secondary">
-            No paths match your search.
-          </p>
-        ) : (
-          <VirtualizedListPanel
-            rowComponent={DijkstraSingleSourcePathRowComponent}
-            rowCount={filteredPaths.length + 1}
-            rowHeight={rowHeight}
-            rowProps={{
-              showWeight: showWeight.value ?? false,
-              paths: filteredPaths,
-            }}
+        {paths.length > 0 && (
+          <ReachSummary
+            paths={paths}
+            className="hidden w-80 shrink-0 flex-col gap-3 text-sm xl:flex"
           />
         )}
       </div>
@@ -157,63 +182,20 @@ function DijkstraSingleSourcePathRowComponent({
   showWeight: boolean;
   paths: DijkstraAToAllOutputData["paths"];
 }>) {
-  // Top header row
   if (index === 0) {
     return (
-      <div
-        style={style}
-        className={`bg-tabdock min-w-0 grid grid-flow-col ${
-          showWeight ? "grid-cols-4" : "grid-cols-3"
-        }`}
-      >
-        <span className="font-semibold text-sm px-3 py-1.5">Target</span>
-        <span className="font-semibold text-sm px-3 py-1.5">Hops</span>
-        {showWeight && (
-          <span className="font-semibold text-sm px-3 py-1.5">Weight</span>
-        )}
-        <span className="font-semibold text-sm px-3 py-1.5">Shortest Path</span>
-      </div>
+      <PathTableHeader style={style} first="Target" showWeight={showWeight} />
     );
   }
 
   const path = paths[index - 1];
-
   return (
-    <div
+    <PathTableRow
       style={style}
-      className={`grid grid-flow-col ${
-        showWeight ? "grid-cols-4" : "grid-cols-3"
-      } not-odd:bg-neutral-low/50`}
-    >
-      <ClickableNodeLabel
-        label={path.target}
-        className="font-semibold px-3 py-1.5"
-      />
-      <span className="font-semibold px-3 py-1.5">{path.path.length}</span>
-
-      {showWeight && (
-        <span className="font-semibold px-3 py-1.5">
-          {path.weight !== undefined ? path.weight.toFixed(2) : "—"}
-        </span>
-      )}
-
-      {/* Nodes */}
-      <span
-        className={`flex gap-1 overflow-x-auto font-semibold px-3 py-1.5 ${
-          showWeight && "col-span-2"
-        }`}
-      >
-        {path.path.map((p, i) => (
-          <div key={`${index}-${i}-${p}`} className="flex items-center">
-            <ClickableNodeLabel
-              label={p}
-              variant="chip"
-              className="text-nowrap"
-            />
-            {i < path.path.length - 1 && <span>→</span>}
-          </div>
-        ))}
-      </span>
-    </div>
+      first={<ClickableNodeLabel label={path.target} />}
+      path={path.path}
+      weight={path.weight}
+      showWeight={showWeight}
+    />
   );
 }

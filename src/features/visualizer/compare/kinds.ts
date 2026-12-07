@@ -3,17 +3,28 @@ import type {
   CompareDescriptor,
   GraphAlgorithmResult,
 } from "../algorithms/implementations";
+import { nodeDisplayLabel } from "../layer-slice/build-label-to-id";
 import {
   isAlgorithmVisualizationResult,
+  type GraphNode,
   type VisualizationResponse,
 } from "../types";
+
+import {
+  summarySupportsCompare,
+  type AlgorithmRunSummary,
+} from "./run-summary";
 
 export type CompareKind = "node-score" | "partition";
 
 /** A run being considered for comparison: its result plus the algorithm that produced it. */
 export type CompareSubject = {
-  response: VisualizationResponse | null | undefined;
-  algorithm: BaseGraphAlgorithm | null | undefined;
+  response?: VisualizationResponse | null;
+  algorithm?: BaseGraphAlgorithm | null;
+  /** Compact history payload. Preferred over `response` when present. */
+  summary?: AlgorithmRunSummary | null;
+  /** True when this run's graphRevision still matches the live graph. */
+  revisionMatches?: boolean;
 };
 
 export type NodeScore = {
@@ -38,6 +49,15 @@ export function resultData(
   if (!("data" in response)) return null;
   const data = (response as GraphAlgorithmResult).data;
   return isRecord(data) ? data : null;
+}
+
+function densePayload(
+  data: Record<string, unknown> | null,
+  kind: CompareDescriptor["kind"]
+): boolean {
+  if (!data) return false;
+  if (kind === "node-score") return data.scores instanceof Float64Array;
+  return data.membership instanceof Int32Array;
 }
 
 /**
@@ -81,12 +101,21 @@ export function getCompareDescriptor(
   subject: CompareSubject
 ): CompareDescriptor | null {
   const data = resultData(subject.response);
-  if (!data) return null;
-
   const declared = subject.algorithm?.compare;
-  if (declared && Array.isArray(data[declared.dataKey])) {
-    return declared;
+  if (declared) {
+    if (summarySupportsCompare(subject.algorithm, subject.summary)) {
+      return declared;
+    }
+    if (
+      data &&
+      (Array.isArray(data[declared.dataKey]) ||
+        densePayload(data, declared.kind))
+    ) {
+      return declared;
+    }
   }
+
+  if (!data) return null;
 
   for (const inferred of INFERRED_DESCRIPTORS) {
     if (Array.isArray(data[inferred.dataKey])) {
@@ -230,5 +259,100 @@ export function extractPartitions(data: unknown): PartitionMeta {
     modularity:
       typeof data.modularity === "number" ? data.modularity : undefined,
     quality: typeof data.quality === "number" ? data.quality : undefined,
+  };
+}
+
+export type MaterializedScores = {
+  scores: NodeScore[];
+  missingLabels: string[];
+};
+
+function idIndex(nodes: GraphNode[]): Map<string, GraphNode> {
+  const map = new Map<string, GraphNode>();
+  for (const node of nodes) map.set(node.id, node);
+  return map;
+}
+
+/**
+ * When the run still matches the live graph, zip by Cosmograph index.
+ * After the graph changes, align through the stored node ids and mark misses.
+ */
+export function materializeNodeScores(
+  scores: Float64Array,
+  nodeIds: string[] | undefined,
+  nodes: GraphNode[],
+  revisionMatches: boolean
+): MaterializedScores {
+  const out: NodeScore[] = [];
+  const missingLabels: string[] = [];
+  if (revisionMatches || !nodeIds) {
+    const n = Math.min(scores.length, nodes.length);
+    for (let i = 0; i < n; i++) {
+      out.push({ node: nodeDisplayLabel(nodes[i]), score: scores[i] });
+    }
+    if (scores.length > nodes.length && nodeIds) {
+      for (let i = nodes.length; i < scores.length; i++) {
+        missingLabels.push(nodeIds[i] ?? String(i));
+      }
+    }
+    return { scores: out, missingLabels };
+  }
+
+  const byId = idIndex(nodes);
+  const n = Math.min(scores.length, nodeIds.length);
+  for (let i = 0; i < n; i++) {
+    const node = byId.get(nodeIds[i]);
+    if (!node) {
+      missingLabels.push(nodeIds[i]);
+      continue;
+    }
+    out.push({ node: nodeDisplayLabel(node), score: scores[i] });
+  }
+  return { scores: out, missingLabels };
+}
+
+export function materializePartitions(
+  membership: Int32Array,
+  nodeIds: string[] | undefined,
+  nodes: GraphNode[],
+  revisionMatches: boolean,
+  modularity?: number,
+  quality?: number
+): { meta: PartitionMeta; missingLabels: string[] } {
+  const groups = new Map<number, string[]>();
+  const missingLabels: string[] = [];
+  const push = (community: number, label: string) => {
+    const bucket = groups.get(community);
+    if (bucket) bucket.push(label);
+    else groups.set(community, [label]);
+  };
+
+  if (revisionMatches || !nodeIds) {
+    const n = Math.min(membership.length, nodes.length);
+    for (let i = 0; i < n; i++) push(membership[i], nodeDisplayLabel(nodes[i]));
+    if (nodeIds && membership.length > nodes.length) {
+      for (let i = nodes.length; i < membership.length; i++) {
+        missingLabels.push(nodeIds[i] ?? String(i));
+      }
+    }
+  } else {
+    const byId = idIndex(nodes);
+    const n = Math.min(membership.length, nodeIds.length);
+    for (let i = 0; i < n; i++) {
+      const node = byId.get(nodeIds[i]);
+      if (!node) {
+        missingLabels.push(nodeIds[i]);
+        continue;
+      }
+      push(membership[i], nodeDisplayLabel(node));
+    }
+  }
+
+  const partitions = [...groups.keys()]
+    .sort((a, b) => a - b)
+    .map((id) => groups.get(id) ?? []);
+  return {
+    meta: { partitions, modularity, quality },
+    missingLabels,
   };
 }

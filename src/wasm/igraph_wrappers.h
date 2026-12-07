@@ -35,9 +35,11 @@ public:
         return VECTOR(v)[index];
     }
 
+    // igraph_vector_max() is a fatal assertion (abort, not an exception) on
+    // an empty vector, e.g. any centrality on an empty graph. Return 0 instead.
     igraph_real_t max()
     {
-        return igraph_vector_max(&v);
+        return igraph_vector_empty(&v) ? 0 : igraph_vector_max(&v);
     }
 
     igraph_real_t avg_ignore_zeros()
@@ -110,7 +112,7 @@ public:
 
     igraph_integer_t max()
     {
-        return igraph_vector_int_max(&v);
+        return igraph_vector_int_empty(&v) ? 0 : igraph_vector_int_max(&v);
     }
 
     igraph_vector_int_t *vec()

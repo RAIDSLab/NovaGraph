@@ -44,20 +44,24 @@ wasm/
 ```
 
 #### Important functions
+- `create_graph_from_ptrs(nodes, src_ptr, dst_ptr, edge_count, directed, weight_ptr)`
+  - Preferred path: JS `_malloc` + `HEAP32.set` / `HEAPF64.set`, then a native loop (no Embind `val[i]`).
+  - `weight_ptr = 0` means unweighted.
 - `create_graph_from_kuzu_to_igraph(nodes, src, dst, directed, weight?)`
-  - Re-initializes `globalGraph` with given vertex count, adds edges in batch, and (optionally) assigns edge weights into `globalWeights` and sets `"weight"` attribute.
-  - Effect: replaces the overall global graph state used by all subsequent algorithms.
+  - Compatibility wrapper: copies Embind TypedArrays into C++ vectors, then calls the same raw builder.
 - `cleanupGraph()`
   - Destroys `globalGraph` and `globalWeights`.
 - `EMSCRIPTEN_BINDINGS(graph)`
-  - Exposes all functions to JS/TS (BFS/DFS/Dijkstra/PageRank/etc., plus `create_graph_from_kuzu_to_igraph`, `cleanupGraph`).
+  - Exposes all functions to JS/TS (BFS/DFS/Dijkstra/PageRank/etc., plus both create_graph entry points, `cleanupGraph`).
 
 #### Data flow (high-level)
 
-TS arrays from IgraphController -> create_graph_from_kuzu_to_igraph
-create_graph_from_kuzu_to_igraph -> globalGraph/globalWeights
+Worker TypedArrays -> HEAP copy -> create_graph_from_ptrs
+create_graph_from_ptrs -> globalGraph/globalWeights
 globalGraph/globalWeights -> Algorithm fn calls
 Algorithm fn calls -> JS/TS results
+
+Dense centrality returns `{ scores: Float64Array, sizes: Float32Array, mode, data }`. Community detection returns `{ membership: Int32Array, mode, data }` and does not build per-node name lists. Jaccard returns one `Float64Array` matrix. Missing-edge prediction returns the top 200 pairs as `from` / `to` / `prob` arrays. Buffers are `typed_memory_view(...).slice()` copies, so they are not aliases of the WASM heap. Path and query encodings still use object `colorMap`.
 
 Notes:
 - The error handler throws C++ exceptions instead of aborting, caught on the JS side.

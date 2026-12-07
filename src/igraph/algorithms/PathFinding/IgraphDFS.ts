@@ -15,6 +15,10 @@ export type DFSOutputData<T = string> = {
   source: T;
   nodesFound: number;
   subtrees: { num: number; tree: T[] }[];
+  /** Visited nodes in discovery order; the source comes first. */
+  treeNodes: T[];
+  /** treeParents[i] is the index in treeNodes of node i's parent, -1 for the source. */
+  treeParents: number[];
 };
 
 export type DFSResult<T = string> = BaseGraphAlgorithmResult & {
@@ -43,6 +47,10 @@ function _parseResult(
       source: mapLabelBack(data.source),
       nodesFound: data.nodesFound,
       subtrees,
+      treeNodes: (data.treeNodes ?? []).map((nodeId: string | number) =>
+        mapLabelBack(nodeId)
+      ),
+      treeParents: data.treeParents ?? [],
     },
   };
 }
@@ -62,10 +70,6 @@ export async function igraphDFS(
     igraphMod,
     (m) => m.dfs(igraphID),
     (wasmResult) =>
-      _parseResult(
-        graphData.IgraphToKuzuMap,
-        graphData.nodesMap,
-        wasmResult
-      )
+      _parseResult(graphData.IgraphToKuzuMap, graphData.nodesMap, wasmResult)
   );
 }

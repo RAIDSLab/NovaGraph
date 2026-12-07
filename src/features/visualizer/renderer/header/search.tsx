@@ -4,6 +4,7 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 
 import type { GraphNode } from "../../types";
 
+import { buildSearchLabels, filterNodesBySearchLabel } from "./search-index";
 import type { Accessor } from ".";
 
 import {
@@ -61,15 +62,13 @@ export default function GraphRendererSearch({
     [accessors, currentAccessorIdx]
   );
 
+  const searchLabels = useMemo(
+    () => buildSearchLabels(nodes, (node) => currentAccessor.accessor(node)),
+    [nodes, currentAccessor]
+  );
   const filteredNodes = useMemo(
-    () =>
-      nodes.filter((node) =>
-        currentAccessor
-          .accessor(node)
-          .toLowerCase()
-          .includes(searchText.toLowerCase())
-      ),
-    [nodes, currentAccessor, searchText]
+    () => filterNodesBySearchLabel(nodes, searchLabels, searchText),
+    [nodes, searchLabels, searchText]
   );
 
   // Functions

@@ -1,6 +1,8 @@
 #include "graph.h"
 #include "generators/generator.h"
+#include <cstdint>
 #include <iostream>
+#include <vector>
 #include <emscripten/bind.h>
 
 using namespace emscripten;
@@ -89,18 +91,18 @@ val what_to_stderr(intptr_t ptr)
     return val(error->what());
 }
 
-void create_graph_from_kuzu_to_igraph(
+static bool graph_initialized = false;
+static bool weights_initialized = false;
+
+static void create_graph_from_raw(
     igraph_integer_t nodes,
-    val src_js, // Int32Array
-    val dst_js, // Int32Array
+    const int32_t *src,
+    const int32_t *dst,
+    int edge_count,
     igraph_bool_t directed,
-    val weight_js // Float64Array or undefined
-)
+    const double *weight)
 {
     igraph_set_attribute_table(&igraph_cattribute_table);
-
-    static bool graph_initialized = false;
-    static bool weights_initialized = false;
 
     if (graph_initialized)
     {
@@ -115,20 +117,8 @@ void create_graph_from_kuzu_to_igraph(
     }
     graph_initialized = true;
 
-    const int edge_count = src_js["length"].as<int>();
-
-    // Validate that source and destination arrays have the same length
-    const int dst_count = dst_js["length"].as<int>();
-    if (edge_count != dst_count)
-    {
-        igraph_destroy(&globalGraph);
-        graph_initialized = false;
-        throw std::runtime_error("Source and destination arrays must have the same length");
-    }
-
-    // Initialize edge vector for batch addition - USE igraph_vector_int_t
     igraph_vector_int_t edge_vector;
-    rc = igraph_vector_int_init(&edge_vector, 0);
+    rc = igraph_vector_int_init(&edge_vector, 2 * edge_count);
     if (rc != IGRAPH_SUCCESS)
     {
         igraph_destroy(&globalGraph);
@@ -136,23 +126,10 @@ void create_graph_from_kuzu_to_igraph(
         throw std::runtime_error(std::string("igraph_vector_int_init failed: ") + igraph_strerror(rc));
     }
 
-    // Reserve space for all edges (2 * number of edges)
-    rc = igraph_vector_int_reserve(&edge_vector, 2 * edge_count);
-    if (rc != IGRAPH_SUCCESS)
-    {
-        igraph_vector_int_destroy(&edge_vector);
-        igraph_destroy(&globalGraph);
-        graph_initialized = false;
-        throw std::runtime_error(std::string("igraph_vector_int_reserve failed: ") + igraph_strerror(rc));
-    }
-
-    // Populate the edge vector with source and destination pairs
     for (int i = 0; i < edge_count; i++)
     {
-        const igraph_integer_t s = src_js[i].as<int>();
-        const igraph_integer_t t = dst_js[i].as<int>();
-
-        // Add bounds checking
+        const igraph_integer_t s = src[i];
+        const igraph_integer_t t = dst[i];
         if (s < 0 || s >= nodes || t < 0 || t >= nodes)
         {
             igraph_vector_int_destroy(&edge_vector);
@@ -160,12 +137,10 @@ void create_graph_from_kuzu_to_igraph(
             graph_initialized = false;
             throw std::runtime_error("Vertex index out of bounds");
         }
-
-        igraph_vector_int_push_back(&edge_vector, s);
-        igraph_vector_int_push_back(&edge_vector, t);
+        VECTOR(edge_vector)[2 * i] = s;
+        VECTOR(edge_vector)[2 * i + 1] = t;
     }
 
-    // Add all edges to the graph in batch
     rc = igraph_add_edges(&globalGraph, &edge_vector, 0);
     if (rc != IGRAPH_SUCCESS)
     {
@@ -182,9 +157,8 @@ void create_graph_from_kuzu_to_igraph(
         weights_initialized = false;
     }
 
-    if (!weight_js.isUndefined() && !weight_js.isNull())
+    if (weight)
     {
-        const int weight_count = weight_js["length"].as<int>();
         rc = igraph_vector_init(&globalWeights, edge_count);
         if (rc != IGRAPH_SUCCESS)
         {
@@ -193,15 +167,68 @@ void create_graph_from_kuzu_to_igraph(
             throw std::runtime_error(std::string("igraph_vector_init failed: ") + igraph_strerror(rc));
         }
         weights_initialized = true;
-
         for (int i = 0; i < edge_count; i++)
         {
-            double w = (i < weight_count) ? weight_js[i].as<double>() : 0.0;
-            VECTOR(globalWeights)
-            [i] = w;
+            VECTOR(globalWeights)[i] = weight[i];
         }
         igraph_cattribute_EAN_setv(&globalGraph, "weight", &globalWeights);
     }
+}
+
+void create_graph_from_ptrs(
+    igraph_integer_t nodes,
+    uintptr_t src_ptr,
+    uintptr_t dst_ptr,
+    int edge_count,
+    igraph_bool_t directed,
+    uintptr_t weight_ptr)
+{
+    create_graph_from_raw(
+        nodes,
+        reinterpret_cast<const int32_t *>(src_ptr),
+        reinterpret_cast<const int32_t *>(dst_ptr),
+        edge_count,
+        directed,
+        weight_ptr ? reinterpret_cast<const double *>(weight_ptr) : nullptr);
+}
+
+void create_graph_from_kuzu_to_igraph(
+    igraph_integer_t nodes,
+    val src_js, // Int32Array
+    val dst_js, // Int32Array
+    igraph_bool_t directed,
+    val weight_js // Float64Array or undefined
+)
+{
+    const int edge_count = src_js["length"].as<int>();
+    const int dst_count = dst_js["length"].as<int>();
+    if (edge_count != dst_count)
+    {
+        throw std::runtime_error("Source and destination arrays must have the same length");
+    }
+
+    std::vector<int32_t> src(static_cast<size_t>(edge_count));
+    std::vector<int32_t> dst(static_cast<size_t>(edge_count));
+    for (int i = 0; i < edge_count; i++)
+    {
+        src[static_cast<size_t>(i)] = src_js[i].as<int>();
+        dst[static_cast<size_t>(i)] = dst_js[i].as<int>();
+    }
+
+    std::vector<double> weight;
+    const double *weight_ptr = nullptr;
+    if (!weight_js.isUndefined() && !weight_js.isNull())
+    {
+        const int weight_count = weight_js["length"].as<int>();
+        weight.resize(static_cast<size_t>(edge_count), 0.0);
+        for (int i = 0; i < edge_count && i < weight_count; i++)
+        {
+            weight[static_cast<size_t>(i)] = weight_js[i].as<double>();
+        }
+        weight_ptr = weight.data();
+    }
+
+    create_graph_from_raw(nodes, src.data(), dst.data(), edge_count, directed, weight_ptr);
 }
 
 EMSCRIPTEN_BINDINGS(graph)
@@ -219,6 +246,7 @@ EMSCRIPTEN_BINDINGS(graph)
     function("bellman_ford_source_to_target", &bf_source_to_target);
     function("bellman_ford_source_to_all", &bf_source_to_all);
     function("cleanupGraph", &cleanupGraph);
+    function("create_graph_from_ptrs", &create_graph_from_ptrs);
     function("bfs", &bfs);
     function("dfs", &dfs);
     function("random_walk", &randomWalk);

@@ -23,6 +23,7 @@ Example implementation:
 
 ```ts
 export const bfs = createGraphAlgorithm<BFSOutputData>({
+  id: "bfs", // stable, unique, kebab-case; never reuse or rename
   title: "Breadth-First Search",
   description:
     "Traverses the graph from a source by exploring all neighbors level by level. It continues until all nodes are visited.",

@@ -21,9 +21,9 @@ export default function ExportDropdownButton({
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button className="w-46">
+        <Button size="sm">
           <Download />
-          Export Results
+          Export
           <Separator orientation="vertical" />
           <ChevronDown />
         </Button>

@@ -66,7 +66,11 @@ RUN em++ wasm/*.cpp wasm/algorithms/*.cpp wasm/generators/*.cpp -o graph.js \
     -I./wasm/rapidjson/include \
     -s EXPORT_ES6=1 -s MODULARIZE=1 -s ENVIRONMENT='web' \
     -s EXPORT_NAME='createModule' -s LINKABLE=1 -s FORCE_FILESYSTEM=1 \
-    -s WASMFS=1 -s EXPORTED_RUNTIME_METHODS=['FS'] -s ALLOW_MEMORY_GROWTH=1 \
+    -s WASMFS=1 \
+    -s EXPORTED_FUNCTIONS=['_malloc','_free'] \
+    -s EXPORTED_RUNTIME_METHODS=['FS','HEAP32','HEAPF64'] \
+    -s ALLOW_MEMORY_GROWTH=1 \
+    -s MAXIMUM_MEMORY=2147483648 \
     -lembind --no-entry -O3 \
     /src/wasm/igraph/build/src/libigraph.a \
     /src/wasm/pugixml/build/libpugixml.a \
@@ -77,12 +81,16 @@ RUN em++ wasm/*.cpp wasm/algorithms/*.cpp wasm/generators/*.cpp -o graph.js \
 FROM node:22-slim AS base-deps
 WORKDIR /src
 COPY package.json package-lock.json ./
+# Applied by the postinstall script (patch-package).
+COPY patches ./patches
 
 FROM base-deps AS development-deps
 RUN npm ci
 
 FROM base-deps AS production-deps
-RUN npm ci --omit=dev
+# The production image only serves build/client, so patched browser libraries
+# are not needed here, and patch-package is a dev dependency.
+RUN npm ci --omit=dev --ignore-scripts
 
 FROM development-deps AS build
 # Build arguments for Kuzu configuration (can be passed during docker build)
@@ -90,6 +98,12 @@ ARG KUZU_TYPE=persistent
 ARG KUZU_MODE=async
 ARG KUZU_DB_PATH=
 ARG VITE_BENCHMARK_TIMING=false
+# AI assist is off unless both origins are given. They are baked into the two
+# bundles, so they must be the URLs the browser will use for each port.
+ARG APP_ORIGIN=
+ARG AI_FRAME_ORIGIN=
+ENV VITE_APP_ORIGIN=${APP_ORIGIN}
+ENV VITE_AI_FRAME_ORIGIN=${AI_FRAME_ORIGIN}
 # Set as environment variables for Vite build process
 ENV VITE_KUZU_TYPE=${KUZU_TYPE}
 ENV VITE_KUZU_MODE=${KUZU_MODE}
@@ -124,7 +138,14 @@ ENV NODE_ENV=production
 # - KUZU_DB_PATH / VITE_KUZU_DB_PATH: optional database path for persistent mode
 # - VITE_BENCHMARK_TIMING: set at image build time for production (default: "false")
 # Note: VITE_ prefixed variables are for client-side access in Vite
-COPY scripts/spa-server.mjs ./scripts/spa-server.mjs
+COPY server/spa-server.mjs server/security-headers.mjs ./server/
 COPY --from=build /src/build/client ./build/client
-EXPOSE 3000
+# The AI frame is served on its own port (its own origin) by the same process.
+COPY --from=build /src/build/ai-frame ./build/ai-frame
+# Must match the origins the image was built with; used for response headers.
+ARG APP_ORIGIN=
+ARG AI_FRAME_ORIGIN=
+ENV APP_ORIGIN=${APP_ORIGIN}
+ENV AI_FRAME_ORIGIN=${AI_FRAME_ORIGIN}
+EXPOSE 3000 3001
 CMD ["npm", "run", "start"]

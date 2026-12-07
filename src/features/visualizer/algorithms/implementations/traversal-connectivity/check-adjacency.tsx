@@ -1,3 +1,4 @@
+import { ClickableNodeLabel } from "../../components/clickable-node-label";
 import { createGraphAlgorithm, type GraphAlgorithmResult } from "../types";
 import { WhatThisMeansSection } from "../../components/what-this-means-section";
 
@@ -7,8 +8,12 @@ import type { VerticesAreAdjacentOutputData } from "~/igraph/algorithms/Misc/Igr
 
 export const checkAdjacency =
   createGraphAlgorithm<VerticesAreAdjacentOutputData>({
+    id: "check-adjacency",
     title: "Check Adjacency",
     description: "Checks to see if two nodes are connected by a single edge.",
+    ai: {
+      questions: ["Is there an edge between two given nodes?"],
+    },
     inputs: [
       createAlgorithmSelectInput({
         id: "check-adjacency-start-node",
@@ -36,63 +41,41 @@ function CheckAdjacency(
 ) {
   const { source, target, adjacent, weight } = props.data;
   return (
-    <div className="space-y-4">
+    <div className="space-y-3">
       <p className="font-medium text-sm text-positive">
         ✓ Check Adjacency completed successfully
       </p>
 
-      <div className="space-y-3 pt-3 border-t border-t-border">
-        <h3 className="font-semibold">Query Details</h3>
-        <div className="grid grid-cols-2 gap-4 text-sm">
-          <div className="flex justify-between gap-2">
-            <span className="text-typography-secondary">Source:</span>
-            <span className="text-typography-primary font-medium">
-              {source}
+      <div className="flex flex-wrap items-center gap-3 border-t border-t-border pt-3 text-sm">
+        <ClickableNodeLabel label={source} variant="chip" />
+        <span className="text-typography-tertiary">→</span>
+        <ClickableNodeLabel label={target} variant="chip" />
+        <span
+          className={cn(
+            "rounded-md px-2 py-0.5 font-medium",
+            adjacent
+              ? "bg-positive/10 text-positive"
+              : "bg-critical/10 text-critical"
+          )}
+        >
+          {adjacent ? "✓ Adjacent" : "✗ Not adjacent"}
+        </span>
+        {/* Weight only means something when the edge exists. */}
+        {adjacent && (
+          <span className="text-typography-secondary">
+            Edge weight:{" "}
+            <span className="font-medium text-typography-primary">
+              {weight != null ? weight : "unweighted"}
             </span>
-          </div>
-          <div className="flex justify-between gap-2">
-            <span className="text-typography-secondary">Target:</span>
-            <span className="text-typography-primary font-medium">
-              {target}
-            </span>
-          </div>
-        </div>
-      </div>
-
-      <div className="space-y-3 pt-3 border-t border-t-border">
-        <h3 className="font-semibold">Result</h3>
-        <div className="space-y-2 text-sm">
-          <div className="flex justify-between">
-            <span className="text-typography-secondary">Adjacent:</span>
-            <span
-              className={cn(
-                "text-typography-primary font-medium",
-                adjacent ? "text-positive" : "text-critical"
-              )}
-            >
-              {adjacent ? "✓" : "✗"} {adjacent ? "Adjacent" : "Not Adjacent"}
-            </span>
-          </div>
-          <div className="flex justify-between">
-            <span className="text-typography-secondary">Edge Weight:</span>
-            <span className="text-typography-primary font-medium">
-              {weight != null ? weight : "Unweighted"}
-            </span>
-          </div>
-          <div className="flex justify-between">
-            <span className="text-typography-secondary">Edge Direction:</span>
-            <span className="text-typography-primary font-medium">
-              {source} → {target}
-            </span>
-          </div>
-        </div>
+          </span>
+        )}
       </div>
 
       <WhatThisMeansSection>
         <p className="text-typography-secondary text-sm">
           {adjacent
-            ? `✓ You can travel directly from ${source} to ${target} in one step`
-            : `✗ You can't travel directly from ${source} to ${target} in one step`}
+            ? `${source} has an edge to ${target}: one step connects them.`
+            : `${source} has no edge to ${target}; reaching it takes more than one step, if it is reachable at all.`}
         </p>
       </WhatThisMeansSection>
     </div>

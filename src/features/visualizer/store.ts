@@ -7,6 +7,7 @@ import {
 } from "mobx";
 import { toast } from "sonner";
 
+import { shouldDeferIgraphSync } from "./scale-budget";
 import {
   isAlgorithmVisualizationResult,
   isEdgeSchema,
@@ -28,6 +29,8 @@ import {
   type LinkVisibilityDistanceRange,
   type NodeSizeScale,
 } from "./renderer/constant";
+import type { AlgorithmRunSummary } from "./compare/run-summary";
+import { summarizeAlgorithmResult } from "./compare/run-summary";
 import type {
   BaseGraphAlgorithm,
   BaseGraphAlgorithmResult,
@@ -35,30 +38,58 @@ import type {
 } from "./algorithms/implementations";
 import type { LayerSliceState } from "./layer-slice";
 import { shouldBumpGraphRevision } from "./graph-revision";
+import { buildDemoGraphQueries, DEMO_DATABASE_NAME } from "./demo-graph";
 
 import { controller } from "~/MainController";
-import { buildDemoGraphQueries, DEMO_DATABASE_NAME } from "./demo-graph";
+import { perfTime, perfTimeAsync } from "~/lib/perf-probe";
+import type { AlgorithmDraft } from "~/features/custom-algorithms/draft-tool";
+import type { OutputKind } from "~/features/custom-algorithms/contract";
 
 export type PreviousAlgorithmRun = {
   algorithm: BaseGraphAlgorithm;
-  response: GraphAlgorithmResult;
   title: string;
   /** Inputs the run was invoked with, so equal-titled runs stay distinguishable. */
   paramLabel: string;
   /** Graph state the run was computed against; a mismatch makes a diff misleading. */
   graphRevision: number;
+  /** Compact scores or membership. Output tables and color maps are not retained. */
+  summary: AlgorithmRunSummary;
 };
 
 /** Baselines older than this are dropped, keeping the picker short. */
 export const MAX_RUN_HISTORY = 5;
 
-export type DatabaseDrawerState = {
+/** AssemblyScript algorithm the Code tab holds for review and compile. */
+export type AlgorithmEditorState = {
   code: string;
+  name: string;
+  output: OutputKind;
+  /** Present when the draft came from AI assist; cleared on manual edits of meta. */
+  ai?: {
+    turnId: string;
+    draft: AlgorithmDraft;
+    reason: string;
+  };
+};
+
+export const emptyAlgorithmEditor = (): AlgorithmEditorState => ({
+  code: "",
+  name: "",
+  output: "node-scores",
+});
+
+export type DatabaseDrawerState = {
+  /** Kuzu Cypher / CLI in the Cypher tab. */
+  cypher: string;
+  /** Custom AssemblyScript algorithm in the Code tab. */
+  algorithm: AlgorithmEditorState;
   activeAlgorithm: BaseGraphAlgorithm | null;
   activeResponse: VisualizationResponse | null;
   /** Travels with the active run into `runHistory` once it is superseded. */
   activeParamLabel: string;
   activeGraphRevision: number;
+  /** Kuzu ids parallel to the active run's dense arrays, captured at commit. */
+  activeNodeIds: string[];
   layerSlice: LayerSliceState | null;
   /** Most recent first. */
   runHistory: PreviousAlgorithmRun[];
@@ -66,12 +97,22 @@ export type DatabaseDrawerState = {
   diffHighlight: boolean;
 };
 
-export const emptyDrawerState = (): DatabaseDrawerState => ({
-  code: "",
+/**
+ * Each field is observable, but values are stored by reference: algorithm
+ * responses and score arrays can hold one entry per node, and deep proxies
+ * over them cost far more than the data itself. Replace fields, never mutate.
+ */
+export const emptyDrawerState = (): DatabaseDrawerState =>
+  observable(createDrawerState(), {}, { deep: false });
+
+const createDrawerState = (): DatabaseDrawerState => ({
+  cypher: "",
+  algorithm: emptyAlgorithmEditor(),
   activeAlgorithm: null,
   activeResponse: null,
   activeParamLabel: "",
   activeGraphRevision: 0,
+  activeNodeIds: [],
   layerSlice: null,
   runHistory: [],
   baselineIndex: 0,
@@ -86,11 +127,16 @@ export type InitializedVisualizerStore = VisualizerStore & {
  * UI graph state owner. After any graph topology change, call
  * `controller.notifyIgraphGraphChanged(snapshot?)` from this store only.
  */
+/** How a query run requested by AI assist ended. */
+export type CodeRunResult = { ok: true } | { ok: false; message: string };
+
 export default class VisualizerStore {
   // CONSTRUCTORS
   constructor() {
     makeObservable(this, {
-      database: observable,
+      // The graph is replaced wholesale on every change; deep proxies over
+      // every node and edge cost seconds and >1 GB on 100k-node graphs.
+      database: observable.ref,
       databases: observable,
       gravity: observable,
       nodeSizeScale: observable,
@@ -102,7 +148,8 @@ export default class VisualizerStore {
       autoPauseOnSimulationEnd: observable,
       linkVisibilityDistanceRange: computed,
       graphRenderSettings: computed,
-      databaseDrawerStateMap: observable,
+      // Values are already observable (see emptyDrawerState); keep them as-is.
+      databaseDrawerStateMap: observable.shallow,
       graphRevisionMap: observable,
       graphRevision: computed,
       initialize: action,
@@ -121,7 +168,16 @@ export default class VisualizerStore {
       setSimulationDecay: action,
       setAutoPauseOnSimulationEnd: action,
       resetGraphRenderSettings: action,
-      setCode: action,
+      setCypher: action,
+      cypherDraftRevision: observable,
+      applyCypherDraft: action,
+      setAlgorithmCode: action,
+      setAlgorithmMeta: action,
+      algorithmDraftRevision: observable,
+      applyAlgorithmDraft: action,
+      codeRunRequest: observable.ref,
+      requestCodeRun: action,
+      takeCodeRunRequest: action,
       setActiveAlgorithm: action,
       setActiveResponse: action,
       commitAlgorithmRun: action,
@@ -166,29 +222,38 @@ export default class VisualizerStore {
     await this.controller.initSystem();
 
     // Set up recovery callback for persistent async mode to auto-refresh database list
-    if (this.controller.db && typeof (this.controller.db as any).setRecoveryCallback === 'function') {
-      (this.controller.db as any).setRecoveryCallback((info: {
-        failedDatabase: string;
-        switchedToDatabase: string;
-        reason: string;
-      }) => {
-        console.log(`[VisualizerStore] Database recovery: ${info.failedDatabase} -> ${info.switchedToDatabase}`);
-        // Show error notification after successfully connecting to the new database
-        toast.error(
-          `数据库错误: 从 "${info.failedDatabase}" 切换到 "${info.switchedToDatabase}"`,
-          {
-            description: info.reason,
-            duration: 7000,
-          }
-        );
-        // Refresh database list and current database when database is switched due to failure
-        this.refreshDatabaseList();
-      });
+    if (
+      this.controller.db &&
+      typeof (this.controller.db as any).setRecoveryCallback === "function"
+    ) {
+      (this.controller.db as any).setRecoveryCallback(
+        (info: {
+          failedDatabase: string;
+          switchedToDatabase: string;
+          reason: string;
+        }) => {
+          console.log(
+            `[VisualizerStore] Database recovery: ${info.failedDatabase} -> ${info.switchedToDatabase}`
+          );
+          // Show error notification after successfully connecting to the new database
+          toast.error(
+            `Database error: switched from "${info.failedDatabase}" to "${info.switchedToDatabase}"`,
+            {
+              description: info.reason,
+              duration: 7000,
+            }
+          );
+          // Refresh database list and current database when database is switched due to failure
+          this.refreshDatabaseList();
+        }
+      );
     }
-    
+
     // Also listen for custom events in case callback is not set
-    if (typeof window !== 'undefined') {
-      window.addEventListener('kuzu-database-switched', ((event: CustomEvent) => {
+    if (typeof window !== "undefined") {
+      window.addEventListener("kuzu-database-switched", ((
+        event: CustomEvent
+      ) => {
         const detail = event.detail as {
           failedDatabase: string;
           switchedToDatabase: string;
@@ -197,7 +262,7 @@ export default class VisualizerStore {
         if (detail) {
           // Show error notification after successfully connecting to the new database
           toast.error(
-            `数据库错误: 从 "${detail.failedDatabase}" 切换到 "${detail.switchedToDatabase}"`,
+            `Database error: switched from "${detail.failedDatabase}" to "${detail.switchedToDatabase}"`,
             {
               description: detail.reason,
               duration: 7000,
@@ -243,7 +308,8 @@ export default class VisualizerStore {
       if (currentDatabaseName) {
         this.database = {
           name: currentDatabaseName,
-          persistent: this.controller.db.isDatabasePersistent(currentDatabaseName),
+          persistent:
+            this.controller.db.isDatabasePersistent(currentDatabaseName),
           graph,
         };
       } else {
@@ -252,7 +318,7 @@ export default class VisualizerStore {
     });
 
     if (currentDatabaseName) {
-      this.controller.notifyIgraphGraphChanged(graphSnapshotState);
+      this.publishIgraphGraph(graphSnapshotState);
     }
   };
 
@@ -278,7 +344,11 @@ export default class VisualizerStore {
       for (const query of buildDemoGraphQueries()) {
         const result = await this.controller.db.executeQuery(query);
         if ((result as { success?: boolean } | undefined)?.success === false) {
-          console.warn("[VisualizerStore] Demo graph seed query failed:", query, result);
+          console.warn(
+            "[VisualizerStore] Demo graph seed query failed:",
+            query,
+            JSON.stringify((result as any).failedQueries)
+          );
           return;
         }
       }
@@ -295,24 +365,35 @@ export default class VisualizerStore {
     this.database = database;
   };
 
-  setGraphState = (snapshot: GraphSnapshotState) => {
+  /**
+   * Replace the current graph with `snapshot`. `edited: false` says the
+   * graph itself did not change (a read-only query returns the same graph):
+   * the edit counter stays, so results computed before it stay current.
+   */
+  setGraphState = (
+    snapshot: GraphSnapshotState,
+    options: { edited?: boolean } = {}
+  ) => {
     this.checkInitialization();
 
     const graph = this.buildGraphFromSnapshotState({
       ...snapshot,
-      // If caller没有提供 directed，就沿用当前图的 directed，避免误把无向图重置为有向
+      // When the caller gives no direction, keep the current graph's, so an
+      // undirected graph is not reset to directed by mistake.
       directed: snapshot.directed ?? this.database?.graph.directed ?? true,
     });
 
-    runInAction(() => {
-      this.database = {
-        ...this.database,
-        graph,
-      };
-      this.bumpGraphRevision();
-    });
+    perfTime("store.commit", () =>
+      runInAction(() => {
+        this.database = {
+          ...this.database,
+          graph,
+        };
+        if (options.edited !== false) this.bumpGraphRevision();
+      })
+    );
 
-    this.controller.notifyIgraphGraphChanged({
+    this.publishIgraphGraph({
       nodes: snapshot.nodes,
       edges: snapshot.edges,
       nodeTables: snapshot.nodeTables,
@@ -321,7 +402,11 @@ export default class VisualizerStore {
     });
   };
 
-  addAndSetDatabase = (name: string, snapshot: GraphSnapshotState, persistent: boolean = true) => {
+  addAndSetDatabase = (
+    name: string,
+    snapshot: GraphSnapshotState,
+    persistent: boolean = true
+  ) => {
     const graph = this.buildGraphFromSnapshotState({
       nodes: snapshot?.nodes ?? [],
       edges: snapshot?.edges ?? [],
@@ -329,17 +414,19 @@ export default class VisualizerStore {
       edgeTables: snapshot?.edgeTables ?? [],
       directed: snapshot?.directed ?? true,
     });
-    runInAction(() => {
-      this.database = {
-        name,
-        persistent,
-        graph,
-      };
-      this.addDatabase(name);
-      this.bumpGraphRevision();
-    });
+    perfTime("store.commit", () =>
+      runInAction(() => {
+        this.database = {
+          name,
+          persistent,
+          graph,
+        };
+        this.addDatabase(name);
+        this.bumpGraphRevision();
+      })
+    );
 
-    this.controller.notifyIgraphGraphChanged({
+    this.publishIgraphGraph({
       nodes: snapshot?.nodes ?? [],
       edges: snapshot?.edges ?? [],
       nodeTables: snapshot?.nodeTables ?? [],
@@ -355,11 +442,38 @@ export default class VisualizerStore {
     });
   };
 
+  /**
+   * Asked before the current workspace is left (switch, import, delete).
+   * AI assist registers it so a question about this workspace is not
+   * silently cut off; without it, leaving is always allowed.
+   */
+  private leaveGuard: (() => Promise<boolean>) | null = null;
+
+  setLeaveGuard = (guard: (() => Promise<boolean>) | null) => {
+    this.leaveGuard = guard;
+  };
+
+  /** Told after a workspace is deleted (AI assist deletes its conversations). */
+  private databaseDeleted: ((name: string) => void) | null = null;
+
+  setDatabaseDeletedHandler = (handler: ((name: string) => void) | null) => {
+    this.databaseDeleted = handler;
+  };
+
+  /** True when the current workspace may be left now. */
+  confirmLeave = async (): Promise<boolean> =>
+    this.leaveGuard ? this.leaveGuard() : true;
+
   switchDatabase = async (name: string) => {
-    await this.controller.db.connectToDatabase(name);
+    if (name !== this.database?.name && !(await this.confirmLeave())) return;
+    await perfTimeAsync("kuzu.connect", () =>
+      this.controller.db.connectToDatabase(name)
+    );
 
     // Define graph state of new database
-    const rawGraph = await this.controller.db.snapshotGraphState();
+    const rawGraph = await perfTimeAsync("kuzu.snapshot", () =>
+      this.controller.db.snapshotGraphState()
+    );
     const graph = this.buildGraphFromSnapshotState({
       nodes: rawGraph?.nodes ?? [],
       edges: rawGraph?.edges ?? [],
@@ -369,8 +483,12 @@ export default class VisualizerStore {
     });
 
     // Refresh database list to ensure it's up to date (filters out problematic databases)
-    const updatedDatabases = await this.controller.db.listDatabases().catch(() => [] as string[]);
-    const currentDatabaseName = await this.controller.db.getCurrentDatabaseName().catch(() => null);
+    const updatedDatabases = await this.controller.db
+      .listDatabases()
+      .catch(() => [] as string[]);
+    const currentDatabaseName = await this.controller.db
+      .getCurrentDatabaseName()
+      .catch(() => null);
 
     const graphSnapshotState: GraphSnapshotState = {
       nodes: rawGraph?.nodes ?? [],
@@ -380,33 +498,36 @@ export default class VisualizerStore {
       directed: rawGraph?.directed ?? true,
     };
 
-    runInAction(() => {
-      // Update database list
-      this.databases = this.buildDatabases([
-        ...updatedDatabases,
-        currentDatabaseName,
-      ]);
-      
-      // Switching does not edit either graph, so the revision is left alone;
-      // the target database keeps whatever count its own edits produced.
-      this.database = {
-        name,
-        persistent: this.controller.db.isDatabasePersistent(name),
-        graph,
-      };
-    });
+    perfTime("store.commit", () =>
+      runInAction(() => {
+        // Update database list
+        this.databases = this.buildDatabases([
+          ...updatedDatabases,
+          currentDatabaseName,
+        ]);
 
-    this.controller.notifyIgraphGraphChanged(graphSnapshotState);
+        // Switching does not edit either graph, so the revision is left alone;
+        // the target database keeps whatever count its own edits produced.
+        this.database = {
+          name,
+          persistent: this.controller.db.isDatabasePersistent(name),
+          graph,
+        };
+      })
+    );
+
+    this.publishIgraphGraph(graphSnapshotState);
   };
 
   refreshDatabaseList = async () => {
     try {
-      const [updatedDatabases, currentDatabaseName, rawGraph] = await Promise.all([
-        this.controller.db.listDatabases().catch(() => [] as string[]),
-        this.controller.db.getCurrentDatabaseName().catch(() => null),
-        this.controller.db.snapshotGraphState().catch(() => null),
-      ]);
-      
+      const [updatedDatabases, currentDatabaseName, rawGraph] =
+        await Promise.all([
+          this.controller.db.listDatabases().catch(() => [] as string[]),
+          this.controller.db.getCurrentDatabaseName().catch(() => null),
+          this.controller.db.snapshotGraphState().catch(() => null),
+        ]);
+
       const graphSnapshotState: GraphSnapshotState = {
         nodes: rawGraph?.nodes ?? [],
         edges: rawGraph?.edges ?? [],
@@ -414,7 +535,7 @@ export default class VisualizerStore {
         edgeTables: rawGraph?.edgeTables ?? [],
         directed: rawGraph?.directed ?? true,
       };
-      
+
       const graph = this.buildGraphFromSnapshotState(graphSnapshotState);
 
       // Periodic refresh is not an edit. Switching databases is not an edit
@@ -443,7 +564,8 @@ export default class VisualizerStore {
         if (currentDatabaseName) {
           this.database = {
             name: currentDatabaseName,
-            persistent: this.controller.db.isDatabasePersistent(currentDatabaseName),
+            persistent:
+              this.controller.db.isDatabasePersistent(currentDatabaseName),
             graph,
           };
         } else {
@@ -452,7 +574,7 @@ export default class VisualizerStore {
       });
 
       if (currentDatabaseName && rawGraph) {
-        this.controller.notifyIgraphGraphChanged(graphSnapshotState);
+        this.publishIgraphGraph(graphSnapshotState);
       }
     } catch (error) {
       console.warn("[VisualizerStore] Failed to refresh database list:", error);
@@ -461,9 +583,11 @@ export default class VisualizerStore {
 
   deleteDatabase = async (name: string) => {
     this.checkInitialization();
+    if (name === this.database?.name && !(await this.confirmLeave())) return;
 
     await this.controller.db.deleteDatabase(name);
-    
+    this.databaseDeleted?.(name);
+
     // Refresh database list after deletion
     await this.refreshDatabaseList();
     runInAction(() => {
@@ -541,9 +665,89 @@ export default class VisualizerStore {
     this.autoPauseOnSimulationEnd = d.autoPauseOnSimulationEnd;
   };
 
-  setCode = (code: string) => {
+  setCypher = (cypher: string) => {
     if (this.database == null) return;
-    this.databaseDrawerStateMap[this.database.name].code = code;
+    this.databaseDrawerStateMap[this.database.name].cypher = cypher;
+  };
+
+  /** Bumped by `applyCypherDraft` so the drawer can bring the Cypher tab forward. */
+  cypherDraftRevision = 0;
+
+  /**
+   * Put a query written outside the editor (AI assist) into it and ask the
+   * drawer to show it. The query is not run.
+   */
+  applyCypherDraft = (cypher: string) => {
+    this.setCypher(cypher);
+    this.cypherDraftRevision += 1;
+  };
+
+  setAlgorithmCode = (code: string) => {
+    if (this.database == null) return;
+    this.databaseDrawerStateMap[this.database.name].algorithm = {
+      ...this.databaseDrawerStateMap[this.database.name].algorithm,
+      code,
+    };
+  };
+
+  setAlgorithmMeta = (meta: { name?: string; output?: OutputKind }) => {
+    if (this.database == null) return;
+    const current = this.databaseDrawerStateMap[this.database.name].algorithm;
+    this.databaseDrawerStateMap[this.database.name].algorithm = {
+      ...current,
+      ...(meta.name !== undefined ? { name: meta.name } : {}),
+      ...(meta.output !== undefined ? { output: meta.output } : {}),
+    };
+  };
+
+  /** Bumped by `applyAlgorithmDraft` so the drawer can bring the Code tab forward. */
+  algorithmDraftRevision = 0;
+
+  /**
+   * Put an algorithm written outside the editor (AI assist) into the Code tab.
+   * It is not compiled or run.
+   */
+  applyAlgorithmDraft = (
+    draft: AlgorithmDraft,
+    turnId: string,
+    reason = ""
+  ) => {
+    if (this.database == null) return;
+    this.databaseDrawerStateMap[this.database.name].algorithm = {
+      code: draft.code,
+      name: draft.manifest.name,
+      output: draft.manifest.output,
+      ai: {
+        turnId,
+        draft,
+        reason: reason || draft.reason || draft.explanation || "",
+      },
+    };
+    this.algorithmDraftRevision += 1;
+  };
+
+  /**
+   * A query to run as the editor's Run button does: a step of a plan the
+   * user approved in AI assist. The drawer carries it out and reports back.
+   */
+  codeRunRequest: {
+    id: number;
+    query: string;
+    done: (result: CodeRunResult) => void;
+  } | null = null;
+  private codeRunCount = 0;
+
+  requestCodeRun = (query: string): Promise<CodeRunResult> =>
+    new Promise((done) => {
+      this.setCypher(query);
+      this.codeRunRequest = { id: ++this.codeRunCount, query, done };
+    });
+
+  /** The drawer takes the request it is about to run. */
+  takeCodeRunRequest = () => {
+    const request = this.codeRunRequest;
+    this.codeRunRequest = null;
+    return request;
   };
 
   setActiveAlgorithm = (activeAlgorithm: BaseGraphAlgorithm | null) => {
@@ -565,6 +769,7 @@ export default class VisualizerStore {
     ) {
       drawer.runHistory = [];
       drawer.baselineIndex = 0;
+      drawer.activeNodeIds = [];
     }
   };
 
@@ -576,6 +781,7 @@ export default class VisualizerStore {
   ) => {
     if (this.database == null) return;
     const drawer = this.databaseDrawerStateMap[this.database.name];
+    const nodeIds = this.nodeIdsOf(this.database.graph.nodes);
 
     if (
       drawer.activeAlgorithm &&
@@ -586,10 +792,13 @@ export default class VisualizerStore {
       drawer.runHistory = [
         {
           algorithm: drawer.activeAlgorithm,
-          response: drawer.activeResponse as GraphAlgorithmResult,
           title: drawer.activeAlgorithm.title,
           paramLabel: drawer.activeParamLabel,
           graphRevision: drawer.activeGraphRevision,
+          summary: summarizeAlgorithmResult(
+            drawer.activeResponse as GraphAlgorithmResult,
+            drawer.activeNodeIds
+          ),
         },
         ...drawer.runHistory,
       ].slice(0, MAX_RUN_HISTORY);
@@ -600,9 +809,22 @@ export default class VisualizerStore {
     drawer.activeResponse = response;
     drawer.activeParamLabel = paramLabel;
     drawer.activeGraphRevision = this.graphRevision;
+    drawer.activeNodeIds = nodeIds;
     drawer.layerSlice = null;
     drawer.diffHighlight = false;
   };
+
+  /** Node ids per graph array; runs on an unchanged graph reuse one list. */
+  private nodeIdsCache = new WeakMap<GraphNode[], string[]>();
+
+  private nodeIdsOf(nodes: GraphNode[]): string[] {
+    let ids = this.nodeIdsCache.get(nodes);
+    if (!ids) {
+      ids = nodes.map((node) => node.id);
+      this.nodeIdsCache.set(nodes, ids);
+    }
+    return ids;
+  }
 
   private bumpGraphRevision = () => {
     if (this.database == null) return;
@@ -642,10 +864,7 @@ export default class VisualizerStore {
     if (this.database == null) return;
     const slice = this.databaseDrawerStateMap[this.database.name].layerSlice;
     if (!slice || !slice.active || slice.steps.length === 0) return;
-    const clamped = Math.min(
-      Math.max(currentIndex, 0),
-      slice.steps.length - 1
-    );
+    const clamped = Math.min(Math.max(currentIndex, 0), slice.steps.length - 1);
     this.databaseDrawerStateMap[this.database.name].layerSlice = {
       ...slice,
       currentIndex: clamped,
@@ -705,6 +924,16 @@ export default class VisualizerStore {
     return { edgeTables: builtEdgeTables, edgeTablesMap };
   }
 
+  private publishIgraphGraph(snapshot: GraphSnapshotState) {
+    const nodeCount = snapshot.nodes?.length ?? 0;
+    const edgeCount = snapshot.edges?.length ?? 0;
+    if (shouldDeferIgraphSync(nodeCount, edgeCount)) {
+      this.controller.holdIgraphGraphSync(snapshot);
+      return;
+    }
+    this.controller.notifyIgraphGraphChanged(snapshot);
+  }
+
   private buildNodesWithMap(nodes: GraphNode[]): {
     nodes: GraphNode[];
     nodesMap: Map<string, GraphNode>;
@@ -727,36 +956,31 @@ export default class VisualizerStore {
     return { nodes: builtNodes, nodesMap };
   }
 
-  private buildEdgesWithMap(edges: GraphEdge[]): {
-    edges: GraphEdge[];
-    edgesMap: Map<[string, string], GraphEdge>;
-  } {
-    const builtEdges: GraphEdge[] = [];
-    const edgesMap: Map<[string, string], GraphEdge> = new Map();
-
-    edges.forEach((e) => {
-      const source = String(e.source);
-      const target = String(e.target);
-      const builtEdge = {
-        source,
-        target,
-        tableName: String(e.tableName),
-        ...(e.attributes ? { attributes: e.attributes } : {}),
-      };
-      builtEdges.push(builtEdge);
-      edgesMap.set([source, target], builtEdge);
-    });
-
-    return { edges: builtEdges, edgesMap };
+  private buildEdges(edges: GraphEdge[]): GraphEdge[] {
+    return edges.map((e) => ({
+      source: String(e.source),
+      target: String(e.target),
+      tableName: String(e.tableName),
+      ...(e.attributes ? { attributes: e.attributes } : {}),
+    }));
   }
 
-  private buildDatabases(databases: string[]) {
-    return [...new Set(databases)].sort((a, b) => a.localeCompare(b));
+  private buildDatabases(databases: (string | null)[]) {
+    const names = databases.filter((name): name is string => !!name);
+    return [...new Set(names)].sort((a, b) => a.localeCompare(b));
   }
 
   private buildGraphFromSnapshotState(snapshot: GraphSnapshotState) {
+    return perfTime(
+      "store.build",
+      () => this.buildGraphFromSnapshotStateUntimed(snapshot),
+      { nodes: snapshot.nodes.length, edges: snapshot.edges.length }
+    );
+  }
+
+  private buildGraphFromSnapshotStateUntimed(snapshot: GraphSnapshotState) {
     const { nodes, nodesMap } = this.buildNodesWithMap(snapshot.nodes);
-    const { edges, edgesMap } = this.buildEdgesWithMap(snapshot.edges);
+    const edges = this.buildEdges(snapshot.edges);
     const { nodeTables, nodeTablesMap } = this.buildNodeTablesWithMap(
       snapshot.nodeTables
     );
@@ -768,7 +992,6 @@ export default class VisualizerStore {
       nodes,
       nodesMap,
       edges,
-      edgesMap,
       nodeTables,
       nodeTablesMap,
       edgeTables,

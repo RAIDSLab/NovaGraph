@@ -2,6 +2,7 @@ import { HelpCircle, Moon, Sun } from "lucide-react";
 import { useNavigate } from "react-router";
 
 import { UserGuideDialog, useVisualizerUi } from "./user-guide";
+import HeaderWorkspace from "./header-workspace";
 
 import { Button } from "~/components/ui/button";
 import Logo from "~/components/ui/logo";
@@ -13,7 +14,7 @@ export default function Header() {
   const { setGuideOpen, stopTour, tourActive } = useVisualizerUi();
 
   return (
-    <header className="flex items-center justify-between shrink-0 h-16 px-6 bg-gradient-to-r from-neutral-low/20 to-neutral/20 border-b border-b-border">
+    <header className="flex items-center justify-between gap-4 shrink-0 h-16 px-6 bg-gradient-to-r from-neutral-low/20 to-neutral/20 border-b border-b-border">
       {/* Logo + App Name */}
       <div
         className="flex items-center gap-2 cursor-pointer"
@@ -22,10 +23,13 @@ export default function Header() {
         <Logo alt="NovaGraph" className="w-6 h-6 text-primary" />
         <span className="text-lg font-medium hidden sm:block">NovaGraph</span>
       </div>
+      <div className="flex min-w-0 flex-1 items-center">
+        <HeaderWorkspace />
+      </div>
       <div className="flex items-center gap-2">
         {/* Light/Dark Mode Toggle */}
         <Button
-          title="Toggle Light/Dark Mode"
+          title="Toggle light/dark mode"
           variant="ghost"
           size="icon"
           onClick={() => toggleTheme()}
@@ -46,7 +50,7 @@ export default function Header() {
           }}
         >
           <HelpCircle className="w-6 h-6" />
-          User Guide
+          User guide
         </Button>
       </div>
       <UserGuideDialog />

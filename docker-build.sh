@@ -114,6 +114,23 @@ parse_benchmark_timing() {
     esac
 }
 
+# Function to parse AI assist selection
+parse_ai_assist() {
+    local choice=$1
+    case $choice in
+        1)
+            AI_ASSIST="off"
+            ;;
+        2)
+            AI_ASSIST="on"
+            ;;
+        *)
+            echo -e "${RED}Invalid selection. Please choose 1 or 2.${NC}"
+            exit 1
+            ;;
+    esac
+}
+
 # Cleanup routine before rebuild to avoid stale layers/cache.
 cleanup_before_rebuild() {
     echo -e "${YELLOW}Cleaning Docker artifacts before rebuild...${NC}"
@@ -189,6 +206,21 @@ else
     BENCHMARK_TIMING_NUM=$benchmark_input
 fi
 
+echo ""
+echo "Please select AI assist:"
+echo ""
+echo -e "  1. off - No AI entry points ${GREEN}(default)${NC}"
+echo "  2. on  - Natural-language assist; the AI settings page is served on its own port"
+echo ""
+echo -n "Enter your choice [1-2] (default: 1): "
+read -r ai_input
+
+if [ -z "$ai_input" ]; then
+    AI_ASSIST_NUM=1
+else
+    AI_ASSIST_NUM=$ai_input
+fi
+
 # Validate mode
 if ! [[ "$MODE" =~ ^[1-4]$ ]]; then
     echo -e "${RED}Error: Mode must be 1, 2, 3, or 4${NC}"
@@ -213,11 +245,44 @@ if ! [[ "$BENCHMARK_TIMING_NUM" =~ ^[1-2]$ ]]; then
     exit 1
 fi
 
+# Validate AI assist
+if ! [[ "$AI_ASSIST_NUM" =~ ^[1-2]$ ]]; then
+    echo -e "${RED}Error: AI assist must be 1 or 2${NC}"
+    exit 1
+fi
+
 # Parse selections
 parse_mode $MODE
 parse_service $SERVICE_NUM
 parse_action $ACTION_NUM
 parse_benchmark_timing $BENCHMARK_TIMING_NUM
+parse_ai_assist $AI_ASSIST_NUM
+
+# AI assist serves the AI settings page on a second port: a different port is
+# a different origin, which keeps the user's API key out of the app's reach.
+# Both origins are baked into the bundles, so they must be the URLs the
+# browser uses. Set APP_ORIGIN / AI_FRAME_ORIGIN to serve under other names.
+if [ "$SERVICE" == "novagraph-dev" ]; then
+    APP_PORT=5173
+    AI_FRAME_PORT=5174
+else
+    APP_PORT=3000
+    AI_FRAME_PORT=3001
+fi
+if [ "$AI_ASSIST" == "on" ]; then
+    APP_ORIGIN="${APP_ORIGIN:-http://localhost:${APP_PORT}}"
+    AI_FRAME_ORIGIN="${AI_FRAME_ORIGIN:-http://localhost:${AI_FRAME_PORT}}"
+    AI_PORT_ARGS=(-p "${AI_FRAME_PORT}:${AI_FRAME_PORT}")
+    AI_DISPLAY="on (app ${APP_ORIGIN}, AI settings ${AI_FRAME_ORIGIN})"
+    # The dev image starts only the app; start the AI frame's dev server too.
+    DEV_COMMAND=(sh -c "npm run dev:ai-frame -- --host & exec npm run dev")
+else
+    APP_ORIGIN=""
+    AI_FRAME_ORIGIN=""
+    AI_PORT_ARGS=()
+    AI_DISPLAY="off"
+    DEV_COMMAND=()
+fi
 
 echo ""
 echo -e "${GREEN}Configuration:${NC}"
@@ -225,6 +290,7 @@ echo "  Mode: ${KUZU_TYPE} ${KUZU_MODE}"
 echo "  Service: ${SERVICE}"
 echo "  Action: ${ACTION_DISPLAY}"
 echo "  Benchmark timing: ${BENCHMARK_TIMING_DISPLAY}"
+echo "  AI assist: ${AI_DISPLAY}"
 echo ""
 
 # Execute Docker commands based on service and action
@@ -237,6 +303,8 @@ if [ "$SERVICE" == "novagraph-dev" ]; then
                 --build-arg KUZU_TYPE=${KUZU_TYPE} \
                 --build-arg KUZU_MODE=${KUZU_MODE} \
                 --build-arg VITE_BENCHMARK_TIMING=${VITE_BENCHMARK_TIMING} \
+                --build-arg APP_ORIGIN=${APP_ORIGIN} \
+                --build-arg AI_FRAME_ORIGIN=${AI_FRAME_ORIGIN} \
                 .
             
             echo ""
@@ -246,11 +314,13 @@ if [ "$SERVICE" == "novagraph-dev" ]; then
             echo ""
             echo -e "${GREEN}Starting ${SERVICE} container...${NC}"
             echo -e "${YELLOW}Your application will be available at http://localhost:5173${NC}"
+            if [ "$AI_ASSIST" == "on" ]; then echo -e "${YELLOW}AI settings page: ${AI_FRAME_ORIGIN} (for Ollama: OLLAMA_ORIGINS=${AI_FRAME_ORIGIN} ollama serve)${NC}"; fi
             echo ""
             docker run -it --rm \
                 -v $(pwd):/src \
                 -w /src \
                 -p 5173:5173 \
+                "${AI_PORT_ARGS[@]}" \
                 -v /src/node_modules \
                 -e NODE_ENV=development \
                 -e KUZU_TYPE=${KUZU_TYPE} \
@@ -258,7 +328,9 @@ if [ "$SERVICE" == "novagraph-dev" ]; then
                 -e KUZU_MODE=${KUZU_MODE} \
                 -e VITE_KUZU_MODE=${KUZU_MODE} \
                 -e VITE_BENCHMARK_TIMING=${VITE_BENCHMARK_TIMING} \
-                ${SERVICE}
+                -e VITE_APP_ORIGIN=${APP_ORIGIN} \
+                -e VITE_AI_FRAME_ORIGIN=${AI_FRAME_ORIGIN} \
+                ${SERVICE} "${DEV_COMMAND[@]}"
             ;;
         rebuild)
             cleanup_before_rebuild
@@ -268,6 +340,8 @@ if [ "$SERVICE" == "novagraph-dev" ]; then
                 --build-arg KUZU_TYPE=${KUZU_TYPE} \
                 --build-arg KUZU_MODE=${KUZU_MODE} \
                 --build-arg VITE_BENCHMARK_TIMING=${VITE_BENCHMARK_TIMING} \
+                --build-arg APP_ORIGIN=${APP_ORIGIN} \
+                --build-arg AI_FRAME_ORIGIN=${AI_FRAME_ORIGIN} \
                 .
             
             echo ""
@@ -277,11 +351,13 @@ if [ "$SERVICE" == "novagraph-dev" ]; then
             echo ""
             echo -e "${GREEN}Starting ${SERVICE} container...${NC}"
             echo -e "${YELLOW}Your application will be available at http://localhost:5173${NC}"
+            if [ "$AI_ASSIST" == "on" ]; then echo -e "${YELLOW}AI settings page: ${AI_FRAME_ORIGIN} (for Ollama: OLLAMA_ORIGINS=${AI_FRAME_ORIGIN} ollama serve)${NC}"; fi
             echo ""
             docker run -it --rm \
                 -v $(pwd):/src \
                 -w /src \
                 -p 5173:5173 \
+                "${AI_PORT_ARGS[@]}" \
                 -v /src/node_modules \
                 -e NODE_ENV=development \
                 -e KUZU_TYPE=${KUZU_TYPE} \
@@ -289,16 +365,20 @@ if [ "$SERVICE" == "novagraph-dev" ]; then
                 -e KUZU_MODE=${KUZU_MODE} \
                 -e VITE_KUZU_MODE=${KUZU_MODE} \
                 -e VITE_BENCHMARK_TIMING=${VITE_BENCHMARK_TIMING} \
-                ${SERVICE}
+                -e VITE_APP_ORIGIN=${APP_ORIGIN} \
+                -e VITE_AI_FRAME_ORIGIN=${AI_FRAME_ORIGIN} \
+                ${SERVICE} "${DEV_COMMAND[@]}"
             ;;
         run)
             echo -e "${GREEN}Starting ${SERVICE} container...${NC}"
             echo -e "${YELLOW}Your application will be available at http://localhost:5173${NC}"
+            if [ "$AI_ASSIST" == "on" ]; then echo -e "${YELLOW}AI settings page: ${AI_FRAME_ORIGIN} (for Ollama: OLLAMA_ORIGINS=${AI_FRAME_ORIGIN} ollama serve)${NC}"; fi
             echo ""
             docker run -it --rm \
                 -v $(pwd):/src \
                 -w /src \
                 -p 5173:5173 \
+                "${AI_PORT_ARGS[@]}" \
                 -v /src/node_modules \
                 -e NODE_ENV=development \
                 -e KUZU_TYPE=${KUZU_TYPE} \
@@ -306,7 +386,9 @@ if [ "$SERVICE" == "novagraph-dev" ]; then
                 -e KUZU_MODE=${KUZU_MODE} \
                 -e VITE_KUZU_MODE=${KUZU_MODE} \
                 -e VITE_BENCHMARK_TIMING=${VITE_BENCHMARK_TIMING} \
-                ${SERVICE}
+                -e VITE_APP_ORIGIN=${APP_ORIGIN} \
+                -e VITE_AI_FRAME_ORIGIN=${AI_FRAME_ORIGIN} \
+                ${SERVICE} "${DEV_COMMAND[@]}"
             ;;
     esac
 else
@@ -318,13 +400,16 @@ else
                 --build-arg KUZU_TYPE=${KUZU_TYPE} \
                 --build-arg KUZU_MODE=${KUZU_MODE} \
                 --build-arg VITE_BENCHMARK_TIMING=${VITE_BENCHMARK_TIMING} \
+                --build-arg APP_ORIGIN=${APP_ORIGIN} \
+                --build-arg AI_FRAME_ORIGIN=${AI_FRAME_ORIGIN} \
                 .
             
             echo ""
             echo -e "${GREEN}Starting ${SERVICE} container...${NC}"
             echo -e "${YELLOW}Your application will be available at http://localhost:3000${NC}"
+            if [ "$AI_ASSIST" == "on" ]; then echo -e "${YELLOW}AI settings page: ${AI_FRAME_ORIGIN} (for Ollama: OLLAMA_ORIGINS=${AI_FRAME_ORIGIN} ollama serve)${NC}"; fi
             echo ""
-            docker run -it -p 3000:3000 ${SERVICE}
+            docker run -it -p 3000:3000 "${AI_PORT_ARGS[@]}" ${SERVICE}
             ;;
         rebuild)
             cleanup_before_rebuild
@@ -334,19 +419,23 @@ else
                 --build-arg KUZU_TYPE=${KUZU_TYPE} \
                 --build-arg KUZU_MODE=${KUZU_MODE} \
                 --build-arg VITE_BENCHMARK_TIMING=${VITE_BENCHMARK_TIMING} \
+                --build-arg APP_ORIGIN=${APP_ORIGIN} \
+                --build-arg AI_FRAME_ORIGIN=${AI_FRAME_ORIGIN} \
                 .
             
             echo ""
             echo -e "${GREEN}Starting ${SERVICE} container...${NC}"
             echo -e "${YELLOW}Your application will be available at http://localhost:3000${NC}"
+            if [ "$AI_ASSIST" == "on" ]; then echo -e "${YELLOW}AI settings page: ${AI_FRAME_ORIGIN} (for Ollama: OLLAMA_ORIGINS=${AI_FRAME_ORIGIN} ollama serve)${NC}"; fi
             echo ""
-            docker run -it -p 3000:3000 ${SERVICE}
+            docker run -it -p 3000:3000 "${AI_PORT_ARGS[@]}" ${SERVICE}
             ;;
         run)
             echo -e "${GREEN}Starting ${SERVICE} container...${NC}"
             echo -e "${YELLOW}Your application will be available at http://localhost:3000${NC}"
+            if [ "$AI_ASSIST" == "on" ]; then echo -e "${YELLOW}AI settings page: ${AI_FRAME_ORIGIN} (for Ollama: OLLAMA_ORIGINS=${AI_FRAME_ORIGIN} ollama serve)${NC}"; fi
             echo ""
-            docker run -it -p 3000:3000 ${SERVICE}
+            docker run -it -p 3000:3000 "${AI_PORT_ARGS[@]}" ${SERVICE}
             ;;
     esac
 fi

@@ -2,7 +2,7 @@ import chroma from "chroma-js";
 
 export type Rgba = [number, number, number, number];
 
-const GRADIENT_STOPS = ["#eadeff", "#5f5ffa"] as const;
+export const GRADIENT_STOPS = ["#eadeff", "#5f5ffa"] as const;
 export const GRADIENT_LUT_SIZE = 256;
 export const RAINBOW_LUT_SIZE = 360;
 

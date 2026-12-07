@@ -11,7 +11,10 @@ import { observer } from "mobx-react-lite";
 import { toast } from "sonner";
 
 import type { BaseGraphAlgorithm } from "../algorithms/implementations";
-import { baselineButtonLabel, runDisplayTitle } from "../algorithms/param-label";
+import {
+  baselineButtonLabel,
+  runDisplayTitle,
+} from "../algorithms/param-label";
 import {
   ComparePanel,
   canCompare,
@@ -28,7 +31,7 @@ import {
   type VisualizationResponse,
 } from "../types";
 
-import CodeOutputTabs from "./tabs";
+import { DrawerActions } from "./actions-slot";
 
 import { Button } from "~/components/ui/button";
 import { Dialog, DialogContent, DialogHeader } from "~/components/ui/dialog";
@@ -45,14 +48,9 @@ type OutputViewMode = "result" | "compare";
 const OutputTabContent = observer(function OutputTabContent({
   activeAlgorithm,
   activeResponse,
-  enableOutput,
-  showCodeTab = true,
 }: {
   activeAlgorithm: BaseGraphAlgorithm | null;
   activeResponse: VisualizationResponse | null;
-  enableOutput: boolean;
-  /** When false (non-persistent graph), hide Code tab switcher */
-  showCodeTab?: boolean;
 }) {
   const [isFullScreen, setIsFullScreen] = useState(false);
   const [viewMode, setViewMode] = useState<OutputViewMode>("result");
@@ -71,6 +69,7 @@ const OutputTabContent = observer(function OutputTabContent({
     baselineIndex,
     diffHighlight,
     activeParamLabel,
+    activeGraphRevision,
   } = databaseDrawerStateMap[database!.name];
 
   const canSlice =
@@ -93,7 +92,7 @@ const OutputTabContent = observer(function OutputTabContent({
       .map((run, index) => ({ run, index }))
       .filter(({ run }) =>
         canCompare(
-          { response: run.response, algorithm: run.algorithm },
+          { summary: run.summary, algorithm: run.algorithm },
           { response: comparableResponse, algorithm: activeAlgorithm }
         )
       );
@@ -133,12 +132,19 @@ const OutputTabContent = observer(function OutputTabContent({
     }
   }, [isBaselineStale, diffHighlight, setDiffHighlight]);
 
-  // Also drives the diff CSV export; the canvas overlay derives its own copy.
+  // Drives the diff CSV export; the canvas overlay derives its own copy.
+  // Only computed while the compare view is open: it ranks every node of both
+  // runs, ~0.5 s on 100k nodes, which every run after the first used to pay.
+  const computeDiff = showCompare && viewMode === "compare";
   const diffComputation = useCompareComputation({
-    previousResponse: showCompare ? baseline?.response : null,
+    previousSummary: computeDiff ? baseline?.summary : null,
     previousAlgorithm: baseline?.algorithm,
-    currentResponse: showCompare ? comparableResponse : null,
+    previousRevisionMatches: baseline
+      ? baseline.graphRevision === graphRevision
+      : false,
+    currentResponse: computeDiff ? comparableResponse : null,
     currentAlgorithm: activeAlgorithm,
+    currentRevisionMatches: activeGraphRevision === graphRevision,
     nodes: database!.graph.nodes,
   });
 
@@ -146,7 +152,8 @@ const OutputTabContent = observer(function OutputTabContent({
     if (!activeResponse) {
       return (
         <div className="flex h-full items-center justify-center text-typography-tertiary small-body">
-          No output to display. Run a query or algorithm to see results.
+          No results yet. Run an algorithm from the left panel, or a query in
+          the Cypher tab.
         </div>
       );
     }
@@ -175,6 +182,7 @@ const OutputTabContent = observer(function OutputTabContent({
           currentParamLabel={activeParamLabel}
           nodes={database!.graph.nodes}
           graphRevision={graphRevision}
+          currentGraphRevision={activeGraphRevision}
           diffHighlight={diffHighlight}
         />
       );
@@ -189,6 +197,7 @@ const OutputTabContent = observer(function OutputTabContent({
     activeParamLabel,
     database,
     graphRevision,
+    activeGraphRevision,
     diffHighlight,
     resultContent,
   ]);
@@ -231,7 +240,10 @@ const OutputTabContent = observer(function OutputTabContent({
     const labelToId = buildLabelToIdMap(database!.graph.nodes);
     const steps = activeAlgorithm.buildSliceSteps(
       (activeResponse as { data: unknown }).data,
-      { labelToId }
+      {
+        labelToId,
+        nodeIds: database!.graph.nodes.map((node) => node.id),
+      }
     );
     if (steps.length === 0) {
       toast.error("No slice steps available for this result");
@@ -277,10 +289,7 @@ const OutputTabContent = observer(function OutputTabContent({
                     size="sm"
                     variant="ghost"
                     className={cn("h-8 shrink-0")}
-                    title={runDisplayTitle(
-                      baseline.title,
-                      baseline.paramLabel
-                    )}
+                    title={runDisplayTitle(baseline.title, baseline.paramLabel)}
                   >
                     Baseline:{" "}
                     {baselineButtonLabel(
@@ -310,65 +319,64 @@ const OutputTabContent = observer(function OutputTabContent({
         <div className="min-h-0 flex-1 overflow-hidden">
           <div className="h-full min-h-0">{outputContent}</div>
         </div>
-        <div className="relative z-10 mt-2 shrink-0 border-t border-border bg-gradient-to-br from-neutral-low/20 to-neutral/20 pt-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <CodeOutputTabs
-              enableOutput={enableOutput}
-              showCodeTab={showCodeTab}
-            />
-            {!!activeResponse && (
-              <div className="flex items-center gap-2">
-                {canSlice && viewMode === "result" && (
-                  <Button
-                    variant={layerSlice?.active ? "default" : "ghost"}
-                    onClick={onToggleLayerSlice}
-                    title="Preview cumulative layers from the result"
-                  >
-                    <Layers />
-                    {layerSlice?.active ? "Exit Slice" : "Layer Slice"}
-                  </Button>
-                )}
-                {viewMode === "compare" && (
-                  <Button
-                    variant={diffHighlight ? "default" : "ghost"}
-                    onClick={() => setDiffHighlight(!diffHighlight)}
-                    disabled={isBaselineStale}
-                    title={
-                      isBaselineStale
-                        ? "The graph changed after the baseline run, so a canvas diff would be misleading"
-                        : "Colour the canvas by what changed between the two runs"
-                    }
-                  >
-                    <Palette />
-                    {diffHighlight ? "Hide Diff" : "Highlight Diff"}
-                  </Button>
-                )}
-                <Button variant="ghost" onClick={() => setIsFullScreen(true)}>
-                  <Maximize2 /> Fullscreen
-                </Button>
-                {viewMode === "compare" && diffComputation ? (
-                  <Button
-                    variant="ghost"
-                    onClick={() =>
-                      exportCompareDiffCsv(
-                        diffComputation,
-                        runDisplayTitle(baseline.title, baseline.paramLabel),
-                        runDisplayTitle(
-                          activeAlgorithm?.title ?? "current",
-                          activeParamLabel
-                        )
-                      )
-                    }
-                  >
-                    <Download /> Export Diff
-                  </Button>
-                ) : (
-                  <ExportDropdownButton activeResponse={activeResponse} />
-                )}
-              </div>
+        {!!activeResponse && (
+          <DrawerActions>
+            {canSlice && viewMode === "result" && (
+              <Button
+                size="sm"
+                variant={layerSlice?.active ? "default" : "ghost"}
+                onClick={onToggleLayerSlice}
+                title="Preview cumulative layers from the result"
+              >
+                <Layers />
+                {layerSlice?.active ? "Exit slice" : "Layer slice"}
+              </Button>
             )}
-          </div>
-        </div>
+            {viewMode === "compare" && (
+              <Button
+                size="sm"
+                variant={diffHighlight ? "default" : "ghost"}
+                onClick={() => setDiffHighlight(!diffHighlight)}
+                disabled={isBaselineStale}
+                title={
+                  isBaselineStale
+                    ? "The graph changed after the baseline run, so a canvas diff would be misleading"
+                    : "Colour the canvas by what changed between the two runs"
+                }
+              >
+                <Palette />
+                {diffHighlight ? "Hide diff" : "Highlight diff"}
+              </Button>
+            )}
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => setIsFullScreen(true)}
+            >
+              <Maximize2 /> Fullscreen
+            </Button>
+            {viewMode === "compare" && diffComputation ? (
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() =>
+                  exportCompareDiffCsv(
+                    diffComputation,
+                    runDisplayTitle(baseline.title, baseline.paramLabel),
+                    runDisplayTitle(
+                      activeAlgorithm?.title ?? "current",
+                      activeParamLabel
+                    )
+                  )
+                }
+              >
+                <Download /> Export diff
+              </Button>
+            ) : (
+              <ExportDropdownButton activeResponse={activeResponse} />
+            )}
+          </DrawerActions>
+        )}
       </div>
 
       <Dialog open={isFullScreen} onOpenChange={setIsFullScreen}>

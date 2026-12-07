@@ -1,4 +1,5 @@
 import type QueryResult from "../types/kuzu_wasm_internal/query_result";
+import { capQueryRows } from "./cap-query-rows";
 
 import { getSingleSchemaPropertiesQuery } from "./KuzuQueryBuilder";
 import type {
@@ -36,9 +37,12 @@ export function processQueryResult(
 
   try {
     const objects = result.getAllObjects();
+    const capped = capQueryRows(Array.isArray(objects) ? objects : []);
     return {
       success: true,
-      objects: objects,
+      objects: capped.rows,
+      truncated: capped.truncated,
+      totalCount: capped.totalCount,
     };
   } catch (err) {
     return {
@@ -301,7 +305,11 @@ export function queryResultColorMapExtraction(result: any) {
   const colorMap: ColorMap = {};
   // console.warn("Processing query result for color mapping");
   try {
-    const objects = result.getAllObjects();
+    if (typeof result.isSuccess === "function" && !result.isSuccess()) {
+      return {};
+    }
+    const fetched = result.getAllObjects();
+    const objects = capQueryRows(Array.isArray(fetched) ? fetched : []).rows;
 
     for (const obj of objects) {
       // console.log(obj);

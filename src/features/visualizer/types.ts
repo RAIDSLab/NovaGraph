@@ -64,7 +64,6 @@ export type GraphDatabase = {
     nodes: GraphNode[];
     edges: GraphEdge[];
     nodesMap: Map<string, GraphNode>;
-    edgesMap: Map<[string, string], GraphEdge>;
     nodeTables: NodeSchema[];
     nodeTablesMap: Map<string, NodeSchema>;
     edgeTables: EdgeSchema[];

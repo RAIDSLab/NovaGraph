@@ -5,6 +5,8 @@ import KuzuPersistentSync from "../services/KuzuPersistentSync";
 import KuzuPersistentAsync, {
   type DatabaseMetadata,
 } from "../services/KuzuPersistentAsync";
+import type { QueryCheck } from "../helpers/check-query";
+import { readPatternsAsUndirected } from "../helpers/undirected-cypher";
 
 import type { EdgeSchema, GraphNode } from "~/features/visualizer/types";
 import type { CompositeType } from "~/kuzu/types/KuzuDBTypes";
@@ -87,7 +89,13 @@ const hasVirtualFileSupport = (
     | KuzuPersistentSync
     | KuzuPersistentAsync
     | null
-): service is VirtualFileCapableService =>
+): service is (
+  | KuzuInMemorySync
+  | KuzuInMemoryAsync
+  | KuzuPersistentSync
+  | KuzuPersistentAsync
+) &
+  VirtualFileCapableService =>
   Boolean(
     service &&
       typeof (service as any).writeVirtualFile === "function" &&
@@ -123,23 +131,20 @@ function normalizeMode(mode: string): "sync" | "async" {
 
 /**
  * Helper to provide "direction-agnostic" CLI experience for undirected graphs.
- * For undirected databases, any directional edge pattern in the CLI query, e.g.:
+ * For undirected databases, directed read patterns in the CLI query, e.g.:
  *   MATCH (a)-[e:Friend]->(b) RETURN a, e, b;
- *   MATCH (a)<-[e:Friend]-(b) RETURN a, e, b;
- * is internally rewritten to the undirected form:
- *   MATCH (a)-[e:Friend]-(b) RETURN a, e, b;
- * before sending to Kuzu. This guarantees that, with canonical single-edge
- * storage, users can query from either endpoint and still hit the same edge.
+ *   MATCH (a)<--(b) RETURN a, b;
+ * are rewritten to the undirected form before sending to Kuzu, so a query
+ * finds an edge from either endpoint whichever way it is stored. CREATE and
+ * MERGE patterns, strings and comments are not touched; see
+ * `readPatternsAsUndirected`.
  */
 function transformCliQueryForUndirected(
   rawQuery: string,
   isDirected: boolean
 ): string {
   if (isDirected) return rawQuery;
-
-  return rawQuery
-    .replace(/-\s*\[([^\]]*)\]\s*->/g, "-[$1]-")
-    .replace(/<-\s*\[([^\]]*)\]\s*-/g, "-[$1]-");
+  return readPatternsAsUndirected(rawQuery);
 }
 
 /**
@@ -216,18 +221,40 @@ class KuzuController {
 
   /**
    * CLI-facing executeQuery with undirected experience support.
-   * For undirected databases, any directional edge pattern like:
+   * For undirected databases, directed read patterns like:
    *   MATCH (a)-[e:Friend]->(b) ...
-   *   MATCH (a)<-[e:Friend]-(b) ...
-   * is rewritten to:
-   *   MATCH (a)-[e:Friend]-(b) ...
-   * before sending to Kuzu, so queries from either endpoint work.
+   *   MATCH (a)<--(b) ...
+   * are rewritten to undirected ones before sending to Kuzu, so queries from
+   * either endpoint work. Write patterns keep their arrow.
    */
   executeCliQuery(query: string) {
     const metadata = this.getCurrentDatabaseMetadata();
     const isDirected = metadata?.isDirected ?? true;
     const transformed = transformCliQueryForUndirected(query, isDirected);
     return this.executeQuery(transformed);
+  }
+
+  /**
+   * Check a single query against the current schema without running it:
+   * Kuzu parses, binds and plans it (`prepare`), and refuses more than one
+   * statement, so nothing in the query can execute. Applies the same
+   * undirected rewrite as `executeCliQuery`.
+   */
+  async checkCliQuery(query: string): Promise<QueryCheck> {
+    if (!this._service) {
+      throw new Error("Kuzu service not initialized");
+    }
+    const metadata = this.getCurrentDatabaseMetadata();
+    const isDirected = metadata?.isDirected ?? true;
+    const transformed = transformCliQueryForUndirected(query, isDirected);
+    try {
+      return await this._service.checkQuery(transformed);
+    } catch (error) {
+      return {
+        ok: false,
+        error: error instanceof Error ? error.message : String(error),
+      };
+    }
   }
 
   /**
@@ -535,7 +562,9 @@ class KuzuController {
     if (!hasDatabaseManagement(this._service)) {
       throw new Error("createDatabase is not available for this service");
     }
-    await this._service.createDatabase(dbName, metadata);
+    await this._service.createDatabase(dbName, {
+      isDirected: metadata?.isDirected ?? true,
+    });
   }
 
   /**

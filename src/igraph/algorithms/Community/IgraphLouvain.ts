@@ -3,43 +3,27 @@ import type {
   GraphModule,
   KuzuToIgraphParseResult,
 } from "../../types";
-import { createMapIdBack, mapColorMapIds } from "../../utils/mapIdBack";
+import {
+  parseMembershipResult,
+  type CommunityGroup,
+} from "../../utils/denseResult";
 
-import type { GraphNode } from "~/features/visualizer/types";
 import { runTimedIgraphAlgorithm } from "~/igraph/utils/runIgraphAlgo";
 import type { AlgorithmTimedResult } from "~/igraph/utils/runIgraphAlgo";
 
-export type LouvainOutputData<T = string> = {
+export type LouvainOutputData = {
   algorithm: string;
   modularity: number;
-  communities: T[][]; // index = community id, value = node-name[]
+  communities: CommunityGroup[];
+  membership?: Int32Array;
+  shownCount?: number;
+  totalCount?: number;
+  truncated?: boolean;
 };
 
-export type LouvainResult<T = string> = BaseGraphAlgorithmResult & {
-  data: LouvainOutputData<T>;
+export type LouvainResult = BaseGraphAlgorithmResult & {
+  data: LouvainOutputData;
 };
-
-function _parseResult(
-  IgraphToKuzu: Map<number, string>,
-  nodesMap: Map<string, GraphNode>,
-  algorithmResult: LouvainResult<number>
-): LouvainResult {
-  const { mapIdBack, mapLabelBack } = createMapIdBack(IgraphToKuzu, nodesMap);
-
-  const { data, mode, colorMap = {} } = algorithmResult;
-
-  return {
-    mode,
-    colorMap: mapColorMapIds(colorMap, mapIdBack),
-    data: {
-      algorithm: data.algorithm,
-      modularity: data.modularity,
-      communities: data.communities.map((communityGroup) =>
-        communityGroup.map((communityItem) => mapLabelBack(communityItem))
-      ),
-    },
-  };
-}
 
 export async function igraphLouvain(
   igraphMod: GraphModule,
@@ -48,13 +32,12 @@ export async function igraphLouvain(
 ): Promise<AlgorithmTimedResult<LouvainResult>> {
   return runTimedIgraphAlgorithm(
     igraphMod,
-    (m) =>
-    m.louvain(resolution),
+    (m) => m.louvain(resolution),
     (wasmResult) =>
-      _parseResult(
-        graphData.IgraphToKuzuMap,
-        graphData.nodesMap,
-        wasmResult
-      )
+      parseMembershipResult(
+        graphData,
+        wasmResult,
+        "communities"
+      ) as LouvainResult
   );
 }

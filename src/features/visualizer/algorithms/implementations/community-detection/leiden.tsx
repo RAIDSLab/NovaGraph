@@ -1,23 +1,21 @@
-import { useDynamicRowHeight, type RowComponentProps } from "react-window";
-import { ClickableNodeLabel } from "../../components/clickable-node-label";
-import { VirtualizedListPanel } from "../../components/virtualized-list-panel";
+import { PartitionStats, PartitionView } from "../../components/partition-view";
 import { WhatThisMeansSection } from "../../components/what-this-means-section";
-import { ChevronRight } from "lucide-react";
-
 import { createGraphAlgorithm, type GraphAlgorithmResult } from "../types";
 
 import type { LeidenOutputData } from "~/igraph/algorithms/Community/IgraphLeiden";
 import { createNumberInput } from "~/features/visualizer/inputs";
-import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from "~/components/ui/collapsible";
 
 export const leiden = createGraphAlgorithm<LeidenOutputData>({
+  id: "leiden",
   title: "Leiden Algorithm",
   description:
     "Improved Louvain algorithm that ensures more stable and well-connected communities.",
+  ai: {
+    questions: [
+      "Communities with no disconnected pieces inside them",
+      "A more reliable alternative to Louvain, with a resolution setting",
+    ],
+  },
   inputs: [
     createNumberInput({
       id: "leiden-resolution",
@@ -45,55 +43,34 @@ export const leiden = createGraphAlgorithm<LeidenOutputData>({
 function Leiden(props: GraphAlgorithmResult<LeidenOutputData>) {
   const { modularity, quality, communities } = props.data;
 
-  const rowHeight = useDynamicRowHeight({
-    defaultRowHeight: 40,
-  });
-
   return (
     <div className="flex h-full min-h-0 flex-col gap-2">
       <div className="shrink-0 space-y-2">
         <p className="font-medium text-sm text-positive">
-        ✓ Leiden Algorithm completed successfully
-      </p>
-
-      {/* Statistics */}
-      <div className="flex flex-col gap-1.5 text-sm">
-        <div className="flex items-start justify-between gap-4">
-          <span className="text-typography-secondary">Modularity:</span>
-          <span className="min-w-0 text-right font-medium text-typography-primary break-words">
-            {modularity.toFixed(2)}
-          </span>
-        </div>
-        <div className="flex items-start justify-between gap-4">
-          <span className="text-typography-secondary">Quality:</span>
-          <span className="min-w-0 text-right font-medium text-typography-primary break-words">
-            {quality.toFixed(2)}
-          </span>
-        </div>
+          ✓ Leiden Algorithm completed successfully
+        </p>
+        <PartitionStats
+          groups={communities}
+          noun={{ one: "community", many: "communities" }}
+          extra={[
+            ["Modularity", modularity.toFixed(2)],
+            ["Quality", quality.toFixed(2)],
+          ]}
+        />
       </div>
-
-      {/* Communities */}
-      </div>
-      <div className="flex min-h-0 flex-1 flex-col gap-3 pt-3 border-t border-t-border">
-        <h3 className="shrink-0 font-semibold">Communities</h3>
-        {communities.length > 0 ? (
-          <VirtualizedListPanel
-            rowComponent={LeidenCommunityRowComponent}
-            rowCount={communities.length}
-            rowHeight={rowHeight}
-            rowProps={{ communities }}
-          />
-        ) : (
-          <p className="text-critical font-medium">No communities found</p>
-        )}
+      <div className="flex min-h-0 flex-1 flex-col border-t border-t-border pt-3">
+        <PartitionView
+          groups={communities}
+          noun={{ one: "community", many: "communities" }}
+        />
       </div>
 
       <WhatThisMeansSection>
         <ul className="text-typography-secondary text-sm list-disc list-inside space-y-1">
           <li>
             Leiden detects communities by iteratively{" "}
-            <span className="font-medium">optimizing modularity</span>{" "}
-            while enforcing better connected, well-formed groups.
+            <span className="font-medium">optimizing modularity</span> while
+            enforcing better connected, well-formed groups.
           </li>
           <li>
             <span className="font-medium">
@@ -102,8 +79,8 @@ function Leiden(props: GraphAlgorithmResult<LeidenOutputData>) {
             is the standard modularity (resolution 1), comparable with Louvain
             and Fast Greedy.{" "}
             <span className="font-medium">Quality = {quality.toFixed(2)}</span>{" "}
-            is modularity at the chosen resolution (the value Leiden
-            optimizes); compare it only on the{" "}
+            is modularity at the chosen resolution (the value Leiden optimizes);
+            compare it only on the{" "}
             <span className="font-medium">same graph and resolution</span>.
           </li>
           <li>
@@ -121,41 +98,6 @@ function Leiden(props: GraphAlgorithmResult<LeidenOutputData>) {
           </li>
         </ul>
       </WhatThisMeansSection>
-    </div>
-  );
-}
-
-function LeidenCommunityRowComponent({
-  index,
-  style,
-  communities,
-}: RowComponentProps<{ communities: LeidenOutputData["communities"] }>) {
-  const community = communities[index];
-  return (
-    <div key={index} style={style}>
-      <Collapsible
-        defaultOpen={true}
-        className="border border-primary-low rounded-md mb-2 transition-colors duration-150 hover:bg-primary-low/50"
-      >
-        <CollapsibleTrigger className="px-3 py-1.5 w-full flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <p className="text-sm font-semibold">Community {index + 1}</p>
-            <span className="px-3 py-1.5 rounded-md text-xs bg-primary-low text-primary">
-              {community.length} nodes
-            </span>
-          </div>
-          <ChevronRight />
-        </CollapsibleTrigger>
-        <CollapsibleContent className="px-3 py-2 flex flex-wrap gap-1">
-          {community.map((c, i) => (
-            <ClickableNodeLabel
-              key={`${index}-${i}-${c}`}
-              label={c}
-              variant="chip"
-            />
-          ))}
-        </CollapsibleContent>
-      </Collapsible>
     </div>
   );
 }

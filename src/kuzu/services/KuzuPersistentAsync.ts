@@ -6,15 +6,12 @@ import type {
   ErrorQueryResult,
   SuccessQueryResult,
 } from "../helpers/KuzuQueryResultExtractor.types";
+import { readGraphRefresh, type GraphRefresh } from "../helpers/graph-refresh";
+import type { QueryCheck } from "../helpers/check-query";
 
+import { bindPageFlush } from "./bind-page-flush";
 import KuzuAsyncBaseService from "./KuzuAsyncBaseService";
 import type KuzuBaseService from "./KuzuBaseService";
-
-import {
-  EMPTY_SNAPSHOT_GRAPH_STATE,
-  type GraphSnapshotState,
-} from "~/features/visualizer/types";
-
 import {
   type DatabaseMetadata,
   type DatabaseRecoveryCallback,
@@ -22,41 +19,51 @@ import {
   markDatabaseAsProblematic,
   unmarkDatabaseAsProblematic,
   isDatabaseConnectionError,
+  isMemoryError,
   shouldTriggerRecovery,
   clearProblematicDatabases as clearProblematicDatabasesUtil,
 } from "./KuzuDatabaseRecovery";
 
+import {
+  EMPTY_SNAPSHOT_GRAPH_STATE,
+  type GraphSnapshotState,
+} from "~/features/visualizer/types";
+
 // Re-export types for backward compatibility
 export type { DatabaseMetadata, DatabaseRecoveryCallback };
+
+/** A slow sync is not a corrupt file. Deleting on this used to wipe the graph. */
+const isSlowStorageError = (message: string) =>
+  /timeout|too large/i.test(message);
 
 export default class KuzuPersistentAsync extends KuzuAsyncBaseService {
   currentDatabaseName: string | null = null;
   currentDatabaseMetadata: DatabaseMetadata | null = null;
-  graphSnapshotStateCache: GraphSnapshotState = EMPTY_SNAPSHOT_GRAPH_STATE;
   private recoveryCallback: DatabaseRecoveryCallback | null = null;
 
   constructor() {
     super();
-    
+    bindPageFlush(() => {
+      void this.saveIDBFS().catch(() => {});
+    });
+
     // Set up page unload handler to mark current database as problematic if page crashes
-    if (typeof window !== 'undefined') {
+    if (typeof window !== "undefined") {
       // Use beforeunload to try to catch crashes
-      window.addEventListener('beforeunload', () => {
+      window.addEventListener("beforeunload", () => {
         if (this.currentDatabaseName) {
           // Don't mark here as it might be a normal page close
           // Instead, we'll rely on error detection during connection
         }
       });
-      
+
       // Listen for error events that might indicate a crash
-      window.addEventListener('error', (event) => {
-        if (
-          event.message?.includes('Out of Memory') ||
-          event.message?.includes('memory') ||
-          event.message?.includes('crash')
-        ) {
+      window.addEventListener("error", (event) => {
+        if (event.message && isMemoryError(event.message)) {
           if (this.currentDatabaseName) {
-            console.warn(`[KuzuPersistentAsync] Detected crash, marking '${this.currentDatabaseName}' as problematic`);
+            console.warn(
+              `[KuzuPersistentAsync] Detected crash, marking '${this.currentDatabaseName}' as problematic`
+            );
             markDatabaseAsProblematic(this.currentDatabaseName);
           }
         }
@@ -64,31 +71,41 @@ export default class KuzuPersistentAsync extends KuzuAsyncBaseService {
     }
   }
 
+  protected async restartWorker() {
+    await this.initialize();
+  }
+
   async initialize() {
     try {
-      await super.initialize(
-        () => {
-          try {
-            const worker = new Worker(
-              new URL("./workers/kuzu-persistent.worker.ts", import.meta.url),
-              {
-                type: "module",
-              }
-            );
-            return worker;
-          } catch (error) {
-            const errorMessage = error instanceof Error ? error.message : String(error);
-            console.error("[KuzuPersistentAsync] Failed to create worker:", errorMessage);
-            throw new Error(`Failed to create worker: ${errorMessage}`);
-          }
+      await super.startWorker(() => {
+        try {
+          const worker = new Worker(
+            new URL("./workers/kuzu-persistent.worker.ts", import.meta.url),
+            {
+              type: "module",
+            }
+          );
+          return worker;
+        } catch (error) {
+          const errorMessage =
+            error instanceof Error ? error.message : String(error);
+          console.error(
+            "[KuzuPersistentAsync] Failed to create worker:",
+            errorMessage
+          );
+          throw new Error(`Failed to create worker: ${errorMessage}`);
         }
-      );
+      });
     } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : String(error);
-      console.error("[KuzuPersistentAsync] Initialization failed:", errorMessage);
+      const errorMessage =
+        error instanceof Error ? error.message : String(error);
+      console.error(
+        "[KuzuPersistentAsync] Initialization failed:",
+        errorMessage
+      );
       throw error;
     }
-    
+
     // Clean up problematic database markers for databases that no longer exist
     await this.cleanupNonExistentProblematicDatabases();
 
@@ -101,17 +118,22 @@ export default class KuzuPersistentAsync extends KuzuAsyncBaseService {
 
     // Get list of problematic databases (those that caused crashes)
     const problematicDatabases = getProblematicDatabases();
-    
+
     // Filter out problematic databases
-    const availableDatabases = databases.filter(db => !problematicDatabases.has(db));
-    
+    const availableDatabases = databases.filter(
+      (db) => !problematicDatabases.has(db)
+    );
+
     if (availableDatabases.length === 0) {
       // All databases are problematic, create a new default one
-      console.warn("[KuzuPersistentAsync] All databases are marked as problematic, creating new default database");
-      const skippedDatabase = this.currentDatabaseName || databases[0] || "unknown";
+      console.warn(
+        "[KuzuPersistentAsync] All databases are marked as problematic, creating new default database"
+      );
+      const skippedDatabase =
+        this.currentDatabaseName || databases[0] || "unknown";
       await this.createDatabase("default");
       await this.connectToDatabase("default");
-      
+
       // Notify callback about the switch
       if (this.recoveryCallback) {
         this.recoveryCallback({
@@ -124,12 +146,16 @@ export default class KuzuPersistentAsync extends KuzuAsyncBaseService {
     }
 
     // If currentDatabaseName is problematic, clear it and don't try to connect
-    const skippedProblematicDatabase = this.currentDatabaseName && problematicDatabases.has(this.currentDatabaseName)
-      ? this.currentDatabaseName
-      : null;
-    
+    const skippedProblematicDatabase =
+      this.currentDatabaseName &&
+      problematicDatabases.has(this.currentDatabaseName)
+        ? this.currentDatabaseName
+        : null;
+
     if (skippedProblematicDatabase) {
-      console.warn(`[KuzuPersistentAsync] Current database '${skippedProblematicDatabase}' is marked as problematic, skipping it`);
+      console.warn(
+        `[KuzuPersistentAsync] Current database '${skippedProblematicDatabase}' is marked as problematic, skipping it`
+      );
       this.currentDatabaseName = null;
     }
 
@@ -140,7 +166,7 @@ export default class KuzuPersistentAsync extends KuzuAsyncBaseService {
         return { name, metadata };
       })
     );
-    
+
     // Sort by lastUsedAt, most recent first
     const sortedDatabases = databasesWithMetadata
       .filter((x) => x.metadata && x.metadata.lastUsedAt)
@@ -149,32 +175,51 @@ export default class KuzuPersistentAsync extends KuzuAsyncBaseService {
           new Date(b.metadata!.lastUsedAt!).getTime() -
           new Date(a.metadata!.lastUsedAt!).getTime()
       );
-    
+
     // Try to connect to databases in order of preference
     let connected = false;
     let lastError: Error | null = null;
-    
+
     // First, try the most recently used database (if currentDatabaseName is set and not problematic, prioritize it)
-    const preferredDatabases = this.currentDatabaseName && !problematicDatabases.has(this.currentDatabaseName)
-      ? [this.currentDatabaseName, ...sortedDatabases.map(d => d.name).filter(n => n !== this.currentDatabaseName), ...availableDatabases.filter(n => !sortedDatabases.some(s => s.name === n) && n !== this.currentDatabaseName)]
-      : [...sortedDatabases.map(d => d.name), ...availableDatabases.filter(n => !sortedDatabases.some(s => s.name === n))];
-    
+    const preferredDatabases =
+      this.currentDatabaseName &&
+      !problematicDatabases.has(this.currentDatabaseName)
+        ? [
+            this.currentDatabaseName,
+            ...sortedDatabases
+              .map((d) => d.name)
+              .filter((n) => n !== this.currentDatabaseName),
+            ...availableDatabases.filter(
+              (n) =>
+                !sortedDatabases.some((s) => s.name === n) &&
+                n !== this.currentDatabaseName
+            ),
+          ]
+        : [
+            ...sortedDatabases.map((d) => d.name),
+            ...availableDatabases.filter(
+              (n) => !sortedDatabases.some((s) => s.name === n)
+            ),
+          ];
+
     let failedDatabaseName: string | null = skippedProblematicDatabase;
-    
+
     for (const dbName of preferredDatabases) {
       // Double check it's not problematic (shouldn't happen, but safety check)
       if (problematicDatabases.has(dbName)) {
-        console.warn(`[KuzuPersistentAsync] Skipping problematic database '${dbName}'`);
+        console.warn(
+          `[KuzuPersistentAsync] Skipping problematic database '${dbName}'`
+        );
         continue;
       }
-      
+
       try {
         // connectToDatabase already has timeout protection, so we can call it directly
         await this.connectToDatabase(dbName);
         connected = true;
         // If we successfully connected, remove it from problematic list (in case it was fixed)
         unmarkDatabaseAsProblematic(dbName);
-        
+
         // If we switched from a failed database, notify the callback
         if (failedDatabaseName && this.recoveryCallback) {
           this.recoveryCallback({
@@ -186,41 +231,56 @@ export default class KuzuPersistentAsync extends KuzuAsyncBaseService {
         break;
       } catch (error) {
         lastError = error instanceof Error ? error : new Error(String(error));
-        console.warn(`[KuzuPersistentAsync] Failed to connect to database '${dbName}':`, lastError.message);
-        
+        console.warn(
+          `[KuzuPersistentAsync] Failed to connect to database '${dbName}':`,
+          lastError.message
+        );
+
         // Record the first failed database for notification
         if (!failedDatabaseName) {
           failedDatabaseName = dbName;
         }
-        
-        // If this was a timeout, connection error, or memory-related error, mark the database as problematic
+
+        // A slow load is not a corrupt file. Leave it on disk.
+        if (isSlowStorageError(lastError.message)) continue;
+
+        // If this was a connection or memory error, mark the database as problematic
         if (shouldTriggerRecovery(lastError.message)) {
           // Mark as problematic to avoid trying again
           markDatabaseAsProblematic(dbName);
-          
+
           // Try to delete the problematic database
           try {
-            console.warn(`[KuzuPersistentAsync] Attempting to delete problematic database '${dbName}' during initialization`);
+            console.warn(
+              `[KuzuPersistentAsync] Attempting to delete problematic database '${dbName}' during initialization`
+            );
             await this.deleteDatabase(dbName);
-            console.log(`[KuzuPersistentAsync] Successfully deleted problematic database '${dbName}'`);
+            console.log(
+              `[KuzuPersistentAsync] Successfully deleted problematic database '${dbName}'`
+            );
           } catch (deleteError) {
-            console.warn(`[KuzuPersistentAsync] Failed to delete problematic database '${dbName}':`, deleteError);
+            console.warn(
+              `[KuzuPersistentAsync] Failed to delete problematic database '${dbName}':`,
+              deleteError
+            );
           }
-          
+
           // Continue to next database
           continue;
         }
         // For other errors, still try next database but log the issue
       }
     }
-    
+
     // If all databases failed, create a new default one
     if (!connected) {
-      console.warn("[KuzuPersistentAsync] All databases failed to connect, creating new default database");
+      console.warn(
+        "[KuzuPersistentAsync] All databases failed to connect, creating new default database"
+      );
       try {
         await this.createDatabase("default");
         await this.connectToDatabase("default");
-        
+
         // Notify callback about the switch
         if (failedDatabaseName && this.recoveryCallback) {
           this.recoveryCallback({
@@ -230,8 +290,13 @@ export default class KuzuPersistentAsync extends KuzuAsyncBaseService {
           });
         }
       } catch (createError) {
-        const errorMsg = createError instanceof Error ? createError.message : String(createError);
-        throw new Error(`Failed to initialize: All databases failed and could not create default. Last error: ${lastError?.message || errorMsg}`);
+        const errorMsg =
+          createError instanceof Error
+            ? createError.message
+            : String(createError);
+        throw new Error(
+          `Failed to initialize: All databases failed and could not create default. Last error: ${lastError?.message || errorMsg}`
+        );
       }
     }
   }
@@ -253,7 +318,6 @@ export default class KuzuPersistentAsync extends KuzuAsyncBaseService {
     });
   }
 
-
   /**
    * Disconnect from current database
    */
@@ -274,16 +338,16 @@ export default class KuzuPersistentAsync extends KuzuAsyncBaseService {
       databases: string[];
     }>("listDatabases", {});
     const allDatabases = result.databases ?? [];
-    
+
     if (includeProblematic) {
       return allDatabases;
     }
-    
+
     // Filter out problematic databases
     const problematicDatabases = getProblematicDatabases();
-    return allDatabases.filter(db => !problematicDatabases.has(db));
+    return allDatabases.filter((db) => !problematicDatabases.has(db));
   }
-  
+
   /**
    * List all databases including problematic ones
    */
@@ -309,7 +373,7 @@ export default class KuzuPersistentAsync extends KuzuAsyncBaseService {
     if (!allDatabases.includes(dbName)) {
       throw new Error(`Database '${dbName}' does not exist`);
     }
-    
+
     // If this is the current database, disconnect first
     if (this.currentDatabaseName === dbName) {
       try {
@@ -318,16 +382,16 @@ export default class KuzuPersistentAsync extends KuzuAsyncBaseService {
         // Ignore disconnect errors, continue with deletion
       }
     }
-    
+
     // Delete the database
     await this.sendMessage<{ success: true; message: string }>(
       "deleteDatabase",
       { dbName }
     );
-    
+
     // Remove from problematic databases list when database is deleted
     unmarkDatabaseAsProblematic(dbName);
-    
+
     // Clear the reference if this was the current database
     if (this.currentDatabaseName === dbName) {
       this.currentDatabaseName = null;
@@ -366,7 +430,6 @@ export default class KuzuPersistentAsync extends KuzuAsyncBaseService {
     await this.sendMessage("loadDatabase", {});
   }
 
-
   /**
    * Clear all databases
    */
@@ -404,14 +467,8 @@ export default class KuzuPersistentAsync extends KuzuAsyncBaseService {
     this.currentDatabaseMetadata = null;
   }
 
-
   snapshotGraphState() {
-    return {
-      nodes: [...this.graphSnapshotStateCache.nodes],
-      edges: [...this.graphSnapshotStateCache.edges],
-      nodeTables: [...this.graphSnapshotStateCache.nodeTables],
-      edgeTables: [...this.graphSnapshotStateCache.edgeTables],
-    };
+    return this.graphSnapshotStateCache;
   }
 
   async writeVirtualFile(path: string, content: string) {
@@ -504,10 +561,10 @@ export default class KuzuPersistentAsync extends KuzuAsyncBaseService {
       if (problematicDatabases.size === 0) {
         return;
       }
-      
+
       const allDatabases = await this.listAllDatabases();
       const existingDatabases = new Set(allDatabases);
-      
+
       // Remove markers for databases that no longer exist
       let cleaned = false;
       problematicDatabases.forEach((dbName) => {
@@ -516,15 +573,19 @@ export default class KuzuPersistentAsync extends KuzuAsyncBaseService {
           cleaned = true;
         }
       });
-      
+
       if (cleaned) {
-        console.log("[KuzuPersistentAsync] Cleaned up problematic markers for non-existent databases");
+        console.log(
+          "[KuzuPersistentAsync] Cleaned up problematic markers for non-existent databases"
+        );
       }
     } catch (error) {
-      console.warn("[KuzuPersistentAsync] Failed to cleanup non-existent problematic databases:", error);
+      console.warn(
+        "[KuzuPersistentAsync] Failed to cleanup non-existent problematic databases:",
+        error
+      );
     }
   }
-
 
   /**
    * Attempt to recover by switching to another database
@@ -536,24 +597,31 @@ export default class KuzuPersistentAsync extends KuzuAsyncBaseService {
     try {
       // Mark the failed database as problematic
       markDatabaseAsProblematic(failedDatabaseName);
-      
+
       // Try to delete the problematic database to free up space and allow recreation
       try {
-        console.warn(`[KuzuPersistentAsync] Attempting to delete problematic database '${failedDatabaseName}'`);
+        console.warn(
+          `[KuzuPersistentAsync] Attempting to delete problematic database '${failedDatabaseName}'`
+        );
         await this.deleteDatabase(failedDatabaseName);
-        console.log(`[KuzuPersistentAsync] Successfully deleted problematic database '${failedDatabaseName}'`);
+        console.log(
+          `[KuzuPersistentAsync] Successfully deleted problematic database '${failedDatabaseName}'`
+        );
       } catch (deleteError) {
         // If deletion fails, log but continue with recovery
-        console.warn(`[KuzuPersistentAsync] Failed to delete problematic database '${failedDatabaseName}':`, deleteError);
+        console.warn(
+          `[KuzuPersistentAsync] Failed to delete problematic database '${failedDatabaseName}':`,
+          deleteError
+        );
         // Note: The database is still marked as problematic, so it won't appear in lists
       }
-      
+
       // Get list of available databases
       const databases = await this.listDatabases().catch(() => [] as string[]);
-      
+
       // Get problematic databases and filter them out
       const problematicDatabases = getProblematicDatabases();
-      
+
       // Filter out the failed database and all problematic databases
       const availableDatabases = databases.filter(
         (db) => db !== failedDatabaseName && !problematicDatabases.has(db)
@@ -565,7 +633,7 @@ export default class KuzuPersistentAsync extends KuzuAsyncBaseService {
         try {
           await this.createDatabase(defaultName);
           await this.connectToDatabase(defaultName);
-          
+
           if (this.recoveryCallback) {
             this.recoveryCallback({
               failedDatabase: failedDatabaseName,
@@ -600,8 +668,7 @@ export default class KuzuPersistentAsync extends KuzuAsyncBaseService {
             new Date(a.metadata!.lastUsedAt!).getTime()
         );
 
-      const targetDatabase =
-        sortedDatabases[0]?.name ?? availableDatabases[0];
+      const targetDatabase = sortedDatabases[0]?.name ?? availableDatabases[0];
 
       // Disconnect from failed database (if still connected)
       if (this.currentDatabaseName === failedDatabaseName) {
@@ -628,16 +695,18 @@ export default class KuzuPersistentAsync extends KuzuAsyncBaseService {
           }
         }, 0);
       }
-      
+
       // Trigger a custom event to notify UI to refresh database list
-      if (typeof window !== 'undefined') {
-        window.dispatchEvent(new CustomEvent('kuzu-database-switched', {
-          detail: {
-            failedDatabase: failedDatabaseName,
-            switchedToDatabase: targetDatabase,
-            reason,
-          }
-        }));
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(
+          new CustomEvent("kuzu-database-switched", {
+            detail: {
+              failedDatabase: failedDatabaseName,
+              switchedToDatabase: targetDatabase,
+              reason,
+            },
+          })
+        );
       }
 
       return true;
@@ -654,14 +723,16 @@ export default class KuzuPersistentAsync extends KuzuAsyncBaseService {
    * Execute query with automatic recovery on database failure
    */
   async executeQuery(
-    query: string
+    query: string,
+    options?: { graphRefresh?: GraphRefresh }
   ): Promise<ReturnType<KuzuBaseService["executeQuery"]>> {
     super.checkInitialization();
+    const refresh = readGraphRefresh(options?.graphRefresh);
 
     try {
       const result = await this.sendMessage<
         ReturnType<KuzuBaseService["executeQuery"]>
-      >("query", { query, autoSave: true });
+      >("query", { query, autoSave: true, graphRefresh: refresh });
 
       const successQueries: SuccessQueryResult[] = Array.isArray(
         result?.successQueries
@@ -673,13 +744,7 @@ export default class KuzuPersistentAsync extends KuzuAsyncBaseService {
       )
         ? result.failedQueries
         : [];
-      const graphState: GraphSnapshotState = {
-        nodes: result.nodes || [],
-        edges: result.edges || [],
-        nodeTables: result.nodeTables || [],
-        edgeTables: result.edgeTables || [],
-      };
-      this.graphSnapshotStateCache = graphState;
+      const graphState = this.applyGraphRefresh(refresh, result);
 
       // Transform worker result to match expected format
       return {
@@ -697,13 +762,22 @@ export default class KuzuPersistentAsync extends KuzuAsyncBaseService {
     } catch (error) {
       const errorMessage =
         error instanceof Error ? error.message : String(error);
-      
+
+      if (isMemoryError(errorMessage)) {
+        await this.recycleWorkerAfterMemoryError();
+      }
+
+      // A slow read is not a broken file. Recovery would delete it.
+      if (isSlowStorageError(errorMessage)) throw error;
+
       // Check if this is a memory-related error
       if (this.currentDatabaseName && shouldTriggerRecovery(errorMessage)) {
         const failedDb = this.currentDatabaseName;
-        console.error(`[KuzuPersistentAsync] Memory error detected with database '${failedDb}', marking as problematic`);
+        console.error(
+          `[KuzuPersistentAsync] Memory error detected with database '${failedDb}', marking as problematic`
+        );
         markDatabaseAsProblematic(failedDb);
-        
+
         const recovered = await this.recoverFromDatabaseFailure(
           failedDb,
           `Memory error: ${errorMessage}`
@@ -711,15 +785,12 @@ export default class KuzuPersistentAsync extends KuzuAsyncBaseService {
 
         if (recovered) {
           // Retry the query on the new database
-          return this.executeQuery(query);
+          return this.executeQuery(query, options);
         }
       }
-      
+
       // Check if this is a database connection error
-      if (
-        this.currentDatabaseName &&
-        isDatabaseConnectionError(errorMessage)
-      ) {
+      if (this.currentDatabaseName && isDatabaseConnectionError(errorMessage)) {
         const failedDb = this.currentDatabaseName;
         const recovered = await this.recoverFromDatabaseFailure(
           failedDb,
@@ -728,7 +799,7 @@ export default class KuzuPersistentAsync extends KuzuAsyncBaseService {
 
         if (recovered) {
           // Retry the query on the new database
-          return this.executeQuery(query);
+          return this.executeQuery(query, options);
         }
       }
 
@@ -747,63 +818,126 @@ export default class KuzuPersistentAsync extends KuzuAsyncBaseService {
     if (!allDatabases.includes(dbName)) {
       throw new Error(`Database '${dbName}' does not exist`);
     }
-    
+
     // Then check if database is marked as problematic
     const problematicDatabases = getProblematicDatabases();
     if (problematicDatabases.has(dbName)) {
-      throw new Error(`Database '${dbName}' is marked as problematic and will not be connected`);
+      throw new Error(
+        `Database '${dbName}' is marked as problematic and will not be connected`
+      );
     }
 
     try {
-      // Use shorter timeout (5 seconds) to quickly detect memory issues
-      const result = await Promise.race([
-        this.sendMessage<{
-          success: true;
-          message: string;
-          metadata?: DatabaseMetadata;
-        }>("connectToDatabase", { dbName }),
-        new Promise<never>((_, reject) =>
-          setTimeout(
-            () => reject(new Error("Database connection timeout - database may be corrupted or too large")),
-            5000 // 5 second timeout for faster detection
-          )
-        ),
-      ]);
-
-      // After connection, try a lightweight health check query
+      // A large saved graph can take more than a few seconds to sync out of
+      // IndexedDB. Timing out used to mark it problematic and delete it while
+      // that sync was still writing. Wait it out instead.
+      const connectPromise = this.sendMessage<{
+        success: true;
+        message: string;
+        metadata?: DatabaseMetadata;
+      }>("connectToDatabase", { dbName });
+      let result: {
+        success: true;
+        message: string;
+        metadata?: DatabaseMetadata;
+      };
       try {
-        await Promise.race([
-          this.sendMessage("query", { query: "MATCH (n) RETURN count(n) LIMIT 1", autoSave: false }),
+        result = await Promise.race([
+          connectPromise,
           new Promise<never>((_, reject) =>
             setTimeout(
-              () => reject(new Error("Health check timeout - database may be too large")),
-              3000 // 3 second timeout for health check
+              () =>
+                reject(
+                  new Error(
+                    "Database connection timeout - database may be corrupted or too large"
+                  )
+                ),
+              5000
+            )
+          ),
+        ]);
+      } catch (connectError) {
+        const connectMessage =
+          connectError instanceof Error
+            ? connectError.message
+            : String(connectError);
+        if (!isSlowStorageError(connectMessage)) throw connectError;
+        console.warn(
+          `[KuzuPersistentAsync] Connect to '${dbName}' is still loading from storage; waiting instead of deleting it.`
+        );
+        result = await connectPromise;
+      }
+
+      // Count only. Omitting graphRefresh makes the worker dump the whole
+      // graph, which is what used to blow the timeout and delete the file.
+      const healthPromise = this.sendMessage("query", {
+        query: "MATCH (n) RETURN count(n) LIMIT 1",
+        autoSave: false,
+        graphRefresh: "none",
+      });
+      try {
+        await Promise.race([
+          healthPromise,
+          new Promise<never>((_, reject) =>
+            setTimeout(
+              () =>
+                reject(
+                  new Error("Health check timeout - database may be too large")
+                ),
+              3000
             )
           ),
         ]);
       } catch (healthCheckError) {
-        // Health check failed, mark as problematic and disconnect
-        const errorMsg = healthCheckError instanceof Error ? healthCheckError.message : String(healthCheckError);
-        console.warn(`[KuzuPersistentAsync] Health check failed for '${dbName}':`, errorMsg);
-        markDatabaseAsProblematic(dbName);
-        
-        // Try to disconnect
-        try {
-          await this.sendMessage("disconnectFromDatabase", {});
-        } catch {
-          // Ignore disconnect errors
+        const errorMsg =
+          healthCheckError instanceof Error
+            ? healthCheckError.message
+            : String(healthCheckError);
+        if (isSlowStorageError(errorMsg)) {
+          console.warn(
+            `[KuzuPersistentAsync] Health check is slow for '${dbName}'; keeping the saved database.`,
+            errorMsg
+          );
+          await healthPromise.catch((error) => {
+            console.warn(
+              `[KuzuPersistentAsync] Health check for '${dbName}' finished after the wait:`,
+              error
+            );
+          });
+        } else {
+          console.warn(
+            `[KuzuPersistentAsync] Health check failed for '${dbName}':`,
+            errorMsg
+          );
+          markDatabaseAsProblematic(dbName);
+
+          // Try to disconnect
+          try {
+            await this.sendMessage("disconnectFromDatabase", {});
+          } catch {
+            // Ignore disconnect errors
+          }
+
+          // Try to delete the problematic database
+          try {
+            console.warn(
+              `[KuzuPersistentAsync] Attempting to delete problematic database '${dbName}' after health check failure`
+            );
+            await this.deleteDatabase(dbName);
+            console.log(
+              `[KuzuPersistentAsync] Successfully deleted problematic database '${dbName}'`
+            );
+          } catch (deleteError) {
+            console.warn(
+              `[KuzuPersistentAsync] Failed to delete problematic database '${dbName}':`,
+              deleteError
+            );
+          }
+
+          throw new Error(
+            `Database '${dbName}' failed health check: ${errorMsg}`
+          );
         }
-        
-        // Try to delete the problematic database
-        try {
-          console.warn(`[KuzuPersistentAsync] Attempting to delete problematic database '${dbName}' after health check failure`);
-          await this.deleteDatabase(dbName);
-          console.log(`[KuzuPersistentAsync] Successfully deleted problematic database '${dbName}'`);
-        } catch (deleteError) {
-          console.warn(`[KuzuPersistentAsync] Failed to delete problematic database '${dbName}':`, deleteError);
-        }
-        
-        throw new Error(`Database '${dbName}' failed health check: ${errorMsg}`);
       }
 
       await this.resetGraphState();
@@ -824,24 +958,37 @@ export default class KuzuPersistentAsync extends KuzuAsyncBaseService {
     } catch (error) {
       const errorMessage =
         error instanceof Error ? error.message : String(error);
-      
+
       // Log the error for debugging
-      console.warn(`[KuzuPersistentAsync] Failed to connect to database '${dbName}':`, errorMessage);
-      
+      console.warn(
+        `[KuzuPersistentAsync] Failed to connect to database '${dbName}':`,
+        errorMessage
+      );
+
+      // Slow IndexedDB sync is not corruption. Recovery deletes the file.
+      if (isSlowStorageError(errorMessage)) throw error;
+
       // If connection fails, mark as problematic and try to recover
       if (shouldTriggerRecovery(errorMessage)) {
         // Mark database as problematic to avoid trying again on next page load
         markDatabaseAsProblematic(dbName);
-        
+
         // Try to delete the problematic database before recovery
         try {
-          console.warn(`[KuzuPersistentAsync] Attempting to delete problematic database '${dbName}' before recovery`);
+          console.warn(
+            `[KuzuPersistentAsync] Attempting to delete problematic database '${dbName}' before recovery`
+          );
           await this.deleteDatabase(dbName);
-          console.log(`[KuzuPersistentAsync] Successfully deleted problematic database '${dbName}'`);
+          console.log(
+            `[KuzuPersistentAsync] Successfully deleted problematic database '${dbName}'`
+          );
         } catch (deleteError) {
-          console.warn(`[KuzuPersistentAsync] Failed to delete problematic database '${dbName}':`, deleteError);
+          console.warn(
+            `[KuzuPersistentAsync] Failed to delete problematic database '${dbName}':`,
+            deleteError
+          );
         }
-        
+
         const recovered = await this.recoverFromDatabaseFailure(
           dbName,
           `Failed to connect to database: ${errorMessage}`
@@ -859,6 +1006,14 @@ export default class KuzuPersistentAsync extends KuzuAsyncBaseService {
   }
 
   /**
+   * Check one statement without running it, in the worker.
+   */
+  async checkQuery(query: string): Promise<QueryCheck> {
+    super.checkInitialization();
+    return this.sendMessage<QueryCheck>("checkQuery", { query });
+  }
+
+  /**
    * Get column types with automatic recovery
    */
   async getColumnTypes(query: string): Promise<string[]> {
@@ -872,12 +1027,9 @@ export default class KuzuPersistentAsync extends KuzuAsyncBaseService {
     } catch (error) {
       const errorMessage =
         error instanceof Error ? error.message : String(error);
-      
+
       // Check if this is a database connection error
-      if (
-        this.currentDatabaseName &&
-        isDatabaseConnectionError(errorMessage)
-      ) {
+      if (this.currentDatabaseName && isDatabaseConnectionError(errorMessage)) {
         const failedDb = this.currentDatabaseName;
         const recovered = await this.recoverFromDatabaseFailure(
           failedDb,
@@ -916,12 +1068,9 @@ export default class KuzuPersistentAsync extends KuzuAsyncBaseService {
     } catch (error) {
       const errorMessage =
         error instanceof Error ? error.message : String(error);
-      
+
       // Check if this is a database connection error
-      if (
-        this.currentDatabaseName &&
-        isDatabaseConnectionError(errorMessage)
-      ) {
+      if (this.currentDatabaseName && isDatabaseConnectionError(errorMessage)) {
         const failedDb = this.currentDatabaseName;
         const recovered = await this.recoverFromDatabaseFailure(
           failedDb,

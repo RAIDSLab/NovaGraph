@@ -52,6 +52,7 @@ const CreateEdgeSchemaForm = observer(
             edges: result.edges,
             nodeTables: result.nodeTables,
             edgeTables: result.edgeTables,
+            directed: result.directed,
           });
           toast.success("Edge schema created successfully!");
           onSubmit();

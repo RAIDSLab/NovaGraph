@@ -217,17 +217,25 @@ export const hasVisualizationOverlay = (
   colors: ColorMap,
   sizes: SizeMap,
   mode: number,
-  diffCategories?: DiffCategories | null
+  diffCategories?: DiffCategories | null,
+  nodeColor?: Float32Array,
+  nodeSize?: Float32Array
 ): boolean =>
   mode !== MODE.COLOR_SHADE_DEFAULT ||
   Object.keys(colors).length > 0 ||
   Object.keys(sizes).length > 0 ||
+  (nodeColor != null && nodeColor.length > 0) ||
+  (nodeSize != null && nodeSize.length > 0) ||
   (diffCategories != null && Object.keys(diffCategories).length > 0);
 
 type GraphTopologyBase = {
   nodeIdToIndex: Map<string, number>;
-  /** Pre-built for sparse edge overlay on large graphs. */
-  edgeByForwardKey: Map<string, GraphEdge> | null;
+  /**
+   * Edge lookup for the sparse overlay path. Built on first use and cached for
+   * this topology: most graph loads never colour edges, and on 1M edges the
+   * index is a million string keys.
+   */
+  edgeByForwardKey: () => Map<string, GraphEdge>;
   edgeCount: number;
 };
 
@@ -242,10 +250,8 @@ const buildTopologyBase = (
     nodeIdToIndex.set(nodes[i].id, i);
   }
 
-  const edgeByForwardKey =
-    edgeCount >= SPARSE_EDGE_INDEX_MIN_EDGES
-      ? buildEdgeByForwardKey(edges)
-      : null;
+  let edgeIndex: Map<string, GraphEdge> | null = null;
+  const edgeByForwardKey = () => (edgeIndex ??= buildEdgeByForwardKey(edges));
 
   return { nodeIdToIndex, edgeByForwardKey, edgeCount };
 };
@@ -268,7 +274,9 @@ const buildVisualizationOverlay = (
   sizes: SizeMap,
   mode: number,
   directed: boolean,
-  diffCategories?: DiffCategories | null
+  diffCategories?: DiffCategories | null,
+  nodeColor?: Float32Array,
+  nodeSize?: Float32Array
 ): VisualizationOverlay => {
   const nodeCount = base.nodeIdToIndex.size;
   const nodeColorIndexBuffer = new Uint16Array(nodeCount);
@@ -277,12 +285,35 @@ const buildVisualizationOverlay = (
   const nodeSizeAssigned = new Uint8Array(nodeCount);
   const finiteColoredNodeFlags = new Uint8Array(nodeCount);
 
+  const hasNodeColor = nodeColor != null && nodeColor.length > 0;
+  if (hasNodeColor) {
+    const n = Math.min(nodeColor.length, nodeCount);
+    for (let i = 0; i < n; i++) {
+      const value = nodeColor[i];
+      nodeColorIndexBuffer[i] = nodeColorIndexForValue(mode, value);
+      nodeColorAssigned[i] = 1;
+      if (Number.isFinite(value)) finiteColoredNodeFlags[i] = 1;
+    }
+  }
+
+  if (nodeSize != null && nodeSize.length > 0) {
+    const n = Math.min(nodeSize.length, nodeCount);
+    for (let i = 0; i < n; i++) {
+      const size = nodeSize[i];
+      if (size) {
+        nodeSizeBuffer[i] = size;
+        nodeSizeAssigned[i] = 1;
+      }
+    }
+  }
+
   let colorMapEdgeKeyCount = 0;
   for (const key in colors) {
     if (key.indexOf("-") >= 0) {
       colorMapEdgeKeyCount++;
       continue;
     }
+    if (hasNodeColor) continue;
     const idx = base.nodeIdToIndex.get(key);
     if (idx === undefined) continue;
     const value = colors[key];
@@ -291,13 +322,15 @@ const buildVisualizationOverlay = (
     if (Number.isFinite(value)) finiteColoredNodeFlags[idx] = 1;
   }
 
-  for (const key in sizes) {
-    const idx = base.nodeIdToIndex.get(key);
-    if (idx === undefined) continue;
-    const size = sizes[key];
-    if (size) {
-      nodeSizeBuffer[idx] = size;
-      nodeSizeAssigned[idx] = 1;
+  if (!(nodeSize != null && nodeSize.length > 0)) {
+    for (const key in sizes) {
+      const idx = base.nodeIdToIndex.get(key);
+      if (idx === undefined) continue;
+      const size = sizes[key];
+      if (size) {
+        nodeSizeBuffer[idx] = size;
+        nodeSizeAssigned[idx] = 1;
+      }
     }
   }
 
@@ -330,8 +363,7 @@ const buildVisualizationOverlay = (
         Math.max(64, Math.floor(base.edgeCount * SPARSE_EDGE_DENSE_RATIO));
 
     if (useSparseEdges) {
-      const edgeByForwardKey =
-        base.edgeByForwardKey ?? buildEdgeByForwardKey(edges);
+      const edgeByForwardKey = base.edgeByForwardKey();
       ({ linkColorByEdge, linkWidthByEdge } = applySparseEdgeStyles(
         colors,
         directed,
@@ -372,6 +404,8 @@ export const useGraphRendererHelpers = ({
   mode,
   directed,
   diffCategories,
+  nodeColor,
+  nodeSize,
 }: {
   nodes: GraphNode[];
   edges: GraphEdge[];
@@ -381,6 +415,10 @@ export const useGraphRendererHelpers = ({
   directed: boolean;
   /** Optional compare-diff layer composited over the algorithm colours. */
   diffCategories?: DiffCategories | null;
+  /** Dense Cosmograph-aligned colour values. Wins over `colors` for nodes. */
+  nodeColor?: Float32Array;
+  /** Dense Cosmograph-aligned sizes. Wins over `sizes`. */
+  nodeSize?: Float32Array;
 }): GraphRendererAccessors => {
   // Base: topology only — rebuilt when nodes/edges change (graph edit / load).
   const topologyBase = useMemo(
@@ -392,7 +430,9 @@ export const useGraphRendererHelpers = ({
     colors,
     sizes,
     mode,
-    diffCategories
+    diffCategories,
+    nodeColor,
+    nodeSize
   );
 
   // Overlay: algorithm / query visualization — patched on top of base defaults.
@@ -405,7 +445,9 @@ export const useGraphRendererHelpers = ({
       sizes,
       mode,
       directed,
-      diffCategories
+      diffCategories,
+      nodeColor,
+      nodeSize
     );
   }, [
     topologyBase,
@@ -416,6 +458,8 @@ export const useGraphRendererHelpers = ({
     directed,
     diffCategories,
     hasOverlay,
+    nodeColor,
+    nodeSize,
   ]);
 
   return useMemo<GraphRendererAccessors>(() => {

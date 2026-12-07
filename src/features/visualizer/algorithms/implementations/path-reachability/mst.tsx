@@ -1,9 +1,9 @@
 import { useState } from "react";
 import { useDynamicRowHeight, type RowComponentProps } from "react-window";
+
 import { ClickableNodeLabel } from "../../components/clickable-node-label";
 import { VirtualizedListPanel } from "../../components/virtualized-list-panel";
 import { WhatThisMeansSection } from "../../components/what-this-means-section";
-
 import { createGraphAlgorithm, type GraphAlgorithmResult } from "../types";
 
 import InputComponent, {
@@ -14,9 +14,16 @@ import type { MinimalSpanningTreeOutputData } from "~/igraph/algorithms/PathFind
 import { mstSliceSteps } from "~/features/visualizer/layer-slice";
 
 export const mst = createGraphAlgorithm<MinimalSpanningTreeOutputData>({
+  id: "mst",
   title: "Minimum Spanning Tree",
   description:
     "Finds the subset of edges that connects all nodes in the graph with the minimum possible total edge weight.",
+  ai: {
+    questions: [
+      "Cheapest set of edges that keeps every node connected",
+      "Backbone network with the least total edge weight",
+    ],
+  },
   inputs: [],
   wasmFunction: async (igraphController, _) => {
     return await igraphController.minimumSpanningTree();
@@ -51,41 +58,43 @@ function MinimalSpanningTree(
     <div className="flex h-full min-h-0 flex-col gap-2">
       <div className="shrink-0 space-y-2">
         <p className="font-medium text-sm text-positive">
-        ✓ Minimum Spanning Tree completed successfully
-      </p>
+          ✓ Minimum Spanning Tree completed successfully
+        </p>
 
-      {/* Statistics */}
-      <div className="flex flex-col gap-1.5 text-sm">
-        <div className="flex items-start justify-between gap-4">
-          <span className="text-typography-secondary">
-            Number of Edges Selected:
-          </span>
-          <span className="min-w-0 text-right font-medium text-typography-primary break-words">
-            {edges.length}
-          </span>
+        {/* Statistics */}
+        <div className="flex flex-wrap gap-x-6 gap-y-1 text-sm">
+          <div className="flex min-w-0 items-baseline gap-1.5">
+            <span className="text-typography-secondary">
+              Number of Edges Selected:
+            </span>
+            <span className="min-w-0 font-medium text-typography-primary break-words">
+              {edges.length}
+            </span>
+          </div>
+          <div className="flex min-w-0 items-baseline gap-1.5">
+            <span className="text-typography-secondary">
+              Maximum Number of Edges:
+            </span>
+            <span className="min-w-0 font-medium text-typography-primary break-words">
+              {maxEdges}
+            </span>
+          </div>
+          <div className="flex min-w-0 items-baseline gap-1.5">
+            <span className="text-typography-secondary">Total Weight:</span>
+            <span className="min-w-0 font-medium text-typography-primary break-words">
+              {/* Unweighted: each selected edge costs 1, so total = edge count. */}
+              {totalWeight ?? edges.length}
+            </span>
+          </div>
         </div>
-        <div className="flex items-start justify-between gap-4">
-          <span className="text-typography-secondary">
-            Maximum Number of Edges:
-          </span>
-          <span className="min-w-0 text-right font-medium text-typography-primary break-words">
-            {maxEdges}
-          </span>
-        </div>
-        <div className="flex items-start justify-between gap-4">
-          <span className="text-typography-secondary">Total Weight:</span>
-          <span className="min-w-0 text-right font-medium text-typography-primary break-words">
-            {/* Unweighted: each selected edge costs 1, so total = edge count. */}
-            {totalWeight ?? edges.length}
-          </span>
-        </div>
-      </div>
 
-      {/* Edges */}
+        {/* Edges */}
       </div>
       <div className="flex min-h-0 flex-1 flex-col gap-3 border-t border-t-border pt-3 isolate">
         <div className="flex items-center justify-between">
-          <h3 className="shrink-0 font-semibold">Minimum Spanning Tree Edges</h3>
+          <h3 className="shrink-0 font-semibold">
+            Minimum Spanning Tree Edges
+          </h3>
           <div className="flex gap-2">
             <span className="text-sm">Show Weight:</span>
             <InputComponent
@@ -96,11 +105,11 @@ function MinimalSpanningTree(
           </div>
         </div>
         <VirtualizedListPanel
-            rowComponent={MSTEdgeRowComponent}
-            rowCount={edges.length + 1} // Top header row
-            rowHeight={rowHeight}
-            rowProps={{ showWeight: showWeight.value ?? false, edges }}
-          />
+          rowComponent={MSTEdgeRowComponent}
+          rowCount={edges.length + 1} // Top header row
+          rowHeight={rowHeight}
+          rowProps={{ showWeight: showWeight.value ?? false, edges }}
+        />
       </div>
 
       <WhatThisMeansSection>
@@ -155,39 +164,37 @@ function MSTEdgeRowComponent({
   showWeight: boolean;
   edges: MinimalSpanningTreeOutputData["edges"];
 }>) {
-  // Top header row
+  const columns = showWeight
+    ? "3.5rem minmax(0, 1fr) minmax(0, 1fr) 6rem"
+    : "3.5rem minmax(0, 1fr) minmax(0, 1fr)";
+  const rowStyle = { ...style, gridTemplateColumns: columns };
+
   if (index === 0) {
     return (
       <div
-        key={index}
-        className="bg-tabdock grid grid-flow-col auto-cols-fr"
-        style={style}
+        className="grid bg-tabdock text-sm font-medium text-typography-secondary"
+        style={rowStyle}
       >
-        <span className="font-semibold text-sm px-3 py-1.5">No.</span>
-        <span className="font-semibold text-sm px-3 py-1.5">From</span>
-        <span className="font-semibold text-sm px-3 py-1.5">To</span>
-        {showWeight && (
-          <span className="font-semibold text-sm px-3 py-1.5">Weight</span>
-        )}
+        <span className="px-3 py-1.5 text-right">No.</span>
+        <span className="px-3 py-1.5">From</span>
+        <span className="px-3 py-1.5">To</span>
+        {showWeight && <span className="px-3 py-1.5 text-right">Weight</span>}
       </div>
     );
   }
 
   const edge = edges[index - 1];
   return (
-    <div
-      key={index}
-      className="grid grid-flow-col auto-cols-fr not-odd:bg-neutral-low/50"
-      style={style}
-    >
-      <span className="px-3 py-1.5">{edge.num}</span>
-      <ClickableNodeLabel
-        label={edge.from}
-        className="px-3 py-1.5 truncate"
-      />
+    <div className="grid text-base not-odd:bg-neutral-low/50" style={rowStyle}>
+      <span className="px-3 py-1.5 text-right tabular-nums text-typography-secondary">
+        {edge.num}
+      </span>
+      <ClickableNodeLabel label={edge.from} className="px-3 py-1.5 truncate" />
       <ClickableNodeLabel label={edge.to} className="px-3 py-1.5 truncate" />
       {showWeight && (
-        <span className="px-3 py-1.5">{edge.weight?.toFixed(2)}</span>
+        <span className="px-3 py-1.5 text-right tabular-nums">
+          {edge.weight?.toFixed(2)}
+        </span>
       )}
     </div>
   );

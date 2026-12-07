@@ -20,6 +20,8 @@ export type LayerSliceState = {
 export type SliceContext = {
   /** Display label (`${primaryKey} (${tableName})`) → Kuzu node ID. */
   labelToId: Map<string, string>;
+  /** Store order. Parallel to dense membership arrays. */
+  nodeIds?: string[];
 };
 
 export type BuildSliceStepsFn<TData = unknown> = (

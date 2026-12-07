@@ -7,12 +7,17 @@
 // @ts-ignore
 import kuzu from "kuzu-wasm/sync";
 
+import { checkQueryWithConnection } from "../../helpers/check-query";
+import { capQueryRows, withTruncationNote } from "../../helpers/cap-query-rows";
 import {
+  snapshotForRefresh,
   snapshotGraphState,
   validateSchemaPreflight,
 } from "../../helpers/KuzuQueryExecutor";
 import { queryResultColorMapExtraction } from "../../helpers/KuzuQueryResultExtractor";
 import type { DatabaseMetadata } from "../KuzuDatabaseRecovery";
+
+import { createIdbfsSaveScheduler } from "./idbfs-save-scheduler";
 
 import type {
   ErrorQueryResult,
@@ -163,6 +168,8 @@ async function saveIDBFS(): Promise<void> {
   });
 }
 
+const idbfsSaves = createIdbfsSaveScheduler({ write: saveIDBFS });
+
 /**
  * Load filesystem from IndexedDB
  */
@@ -231,11 +238,16 @@ function processWorkerQueryResult(result: any) {
   const columnTypes = safeReadArray(result.getColumnTypes);
 
   let nodes: any[] = [];
+  let truncated = false;
+  let totalCount = 0;
   if (typeof result.getAllObjects === "function") {
     try {
       const objects = result.getAllObjects();
       if (Array.isArray(objects)) {
-        nodes = objects;
+        const capped = capQueryRows(objects);
+        nodes = capped.rows;
+        truncated = capped.truncated;
+        totalCount = capped.totalCount;
       }
     } catch (error) {
       // DDL statements frequently throw here – just log and continue
@@ -252,13 +264,15 @@ function processWorkerQueryResult(result: any) {
     objects: nodes,
     columnNames,
     columnTypes,
+    truncated,
+    totalCount,
   };
 }
 
 /**
  * Handle messages from the main thread
  */
-self.onmessage = async (e: MessageEvent<WorkerMessage>) => {
+const handleMessage = async (e: MessageEvent<WorkerMessage>) => {
   const { id, type, data } = e.data;
 
   try {
@@ -330,7 +344,7 @@ self.onmessage = async (e: MessageEvent<WorkerMessage>) => {
         };
         saveMetadata(data.dbName, metadata);
 
-        await saveIDBFS();
+        await idbfsSaves.flush();
 
         self.postMessage({
           id,
@@ -366,7 +380,7 @@ self.onmessage = async (e: MessageEvent<WorkerMessage>) => {
           lastUsedAt: new Date().toISOString(), // 👈 mark as most recently used
         };
         saveMetadata(data.dbName, newMetadata);
-        await saveIDBFS();
+        await idbfsSaves.flush();
 
         self.postMessage({
           id,
@@ -380,6 +394,7 @@ self.onmessage = async (e: MessageEvent<WorkerMessage>) => {
         break;
 
       case "disconnectFromDatabase":
+        await idbfsSaves.flush();
         if (db) {
           db.close();
           db = null;
@@ -426,7 +441,7 @@ self.onmessage = async (e: MessageEvent<WorkerMessage>) => {
         }
 
         removeDirectoryRecursive(deletePath);
-        await saveIDBFS();
+        await idbfsSaves.flush();
 
         self.postMessage({
           id,
@@ -448,7 +463,7 @@ self.onmessage = async (e: MessageEvent<WorkerMessage>) => {
         }
 
         kuzu.getFS().rename(oldPath, newPath);
-        await saveIDBFS();
+        await idbfsSaves.flush();
 
         self.postMessage({
           id,
@@ -461,7 +476,7 @@ self.onmessage = async (e: MessageEvent<WorkerMessage>) => {
         break;
 
       case "saveDatabase":
-        await saveIDBFS();
+        await idbfsSaves.flush();
 
         self.postMessage({
           id,
@@ -495,6 +510,8 @@ self.onmessage = async (e: MessageEvent<WorkerMessage>) => {
         const successQueries: any[] = [];
         const failedQueries: any[] = [];
         let allSuccess = true;
+        let truncated = false;
+        let truncatedTotal = 0;
         let colorMap: ColorMap = {};
         let resultType = "graph";
 
@@ -515,6 +532,13 @@ self.onmessage = async (e: MessageEvent<WorkerMessage>) => {
           const queryResult = processWorkerQueryResult(currentResult);
           if (queryResult.success) {
             successQueries.push(queryResult);
+            if (queryResult.truncated) {
+              truncated = true;
+              truncatedTotal = Math.max(
+                truncatedTotal,
+                queryResult.totalCount ?? 0
+              );
+            }
           } else {
             allSuccess = false;
             failedQueries.push(queryResult);
@@ -530,16 +554,17 @@ self.onmessage = async (e: MessageEvent<WorkerMessage>) => {
           }
         }
 
-        // Get snapshot set to nodes and edges
-        const { nodes, edges, nodeTables, edgeTables } =
-          snapshotGraphState(connection);
+        const { nodes, edges, nodeTables, edgeTables } = snapshotForRefresh(
+          connection,
+          data.graphRefresh
+        );
 
         // Gracefully close the query result object
         currentResult.close();
 
         // Auto-save after query execution
         if (data.autoSave !== false) {
-          await saveIDBFS();
+          idbfsSaves.schedule();
         }
 
         self.postMessage({
@@ -549,9 +574,13 @@ self.onmessage = async (e: MessageEvent<WorkerMessage>) => {
             success: allSuccess,
             successQueries,
             failedQueries,
-            message: allSuccess
-              ? `All queries succeeded`
-              : `Some queries failed. Check results for details.`,
+            message: withTruncationNote(
+              allSuccess
+                ? `All queries succeeded`
+                : `Some queries failed. Check results for details.`,
+              truncated,
+              truncatedTotal
+            ),
             nodes,
             edges,
             nodeTables,
@@ -560,6 +589,17 @@ self.onmessage = async (e: MessageEvent<WorkerMessage>) => {
             resultType,
           },
         } as WorkerResponse);
+        break;
+
+      case "checkQuery":
+        if (!connection) {
+          throw new Error("Database not connected");
+        }
+        self.postMessage({
+          id,
+          type,
+          data: checkQueryWithConnection(connection, data.query),
+        });
         break;
 
       case "getColumnTypes":
@@ -673,7 +713,7 @@ self.onmessage = async (e: MessageEvent<WorkerMessage>) => {
         };
 
         saveMetadata(setMetaDbName, updatedMetadata);
-        await saveIDBFS();
+        await idbfsSaves.flush();
 
         self.postMessage({
           id,
@@ -690,7 +730,7 @@ self.onmessage = async (e: MessageEvent<WorkerMessage>) => {
 
         // Save before cleanup
         if (initialized) {
-          await saveIDBFS();
+          await idbfsSaves.flush();
         }
 
         if (connection) {
@@ -721,6 +761,21 @@ self.onmessage = async (e: MessageEvent<WorkerMessage>) => {
       error: error instanceof Error ? error.message : String(error),
     } as WorkerResponse);
   }
+};
+
+// One message at a time. A query that awaits syncfs used to let the next
+// message mutate the filesystem mid-reconcile, and the stale snapshot then
+// deleted stored files.
+let messageChain: Promise<void> = Promise.resolve();
+self.onmessage = (event: MessageEvent<WorkerMessage>) => {
+  messageChain = messageChain
+    .then(() => handleMessage(event))
+    .then(
+      () => undefined,
+      (error) => {
+        console.error("[Worker] Message chain error:", error);
+      }
+    );
 };
 
 // Handle worker errors

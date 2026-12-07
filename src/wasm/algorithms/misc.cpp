@@ -1,5 +1,12 @@
 #include "../graph.h"
+#include "../typed_arrays.h"
+#include <algorithm>
+#include <cstdint>
 #include <iostream>
+#include <vector>
+
+// Keep in sync with MISSING_EDGE_TOP_N in src/features/visualizer/result-caps.ts
+static const int MISSING_EDGE_TOP_N = 200;
 
 val vertices_are_adjacent(igraph_integer_t src, igraph_integer_t tar)
 {
@@ -44,54 +51,49 @@ val jaccard_similarity(val js_vs_list)
     IGraphMatrix m;
     igraph_vs_t vs;
 
-    val result = val::object();
-    val colorMap = val::object();
-    val data = val::object();
-    data.set("algorithm", "Jaccard Similarity");
-
-    val nodes = val::array();
-    for (size_t i = 0; i < js_vs_list["length"].as<size_t>(); i++)
+    const size_t count = js_vs_list["length"].as<size_t>();
+    std::vector<int32_t> node_ids(count);
+    for (size_t i = 0; i < count; i++)
     {
         igraph_integer_t nodeId = js_vs_list[i].as<igraph_integer_t>();
-        nodes.set(i, igraph_get_name(nodeId));
-        colorMap.set(nodeId, 1);
+        node_ids[i] = static_cast<int32_t>(nodeId);
         vs_list.push_back(nodeId);
     }
 
     igraph_vs_vector(&vs, vs_list.vec());
     igraph_similarity_jaccard(&globalGraph, m.mat(), vs, IGRAPH_OUT, false);
 
-    val rows = val::array();
+    const long rows = m.nrows();
+    const long cols = m.ncols();
+    std::vector<double> matrix(static_cast<size_t>(rows * cols));
     double max_similarity = -1.0;
-    val max_pair = val::object();
-    for (long int i = 0; i < m.nrows(); i++)
+    int max_i = 0;
+    int max_j = 0;
+    for (long i = 0; i < rows; i++)
     {
-        val row = val::array();
-        for (long int j = 0; j < m.ncols(); j++)
+        for (long j = 0; j < cols; j++)
         {
-            // Keep full precision: rounding before comparing can create ties and
-            // pick the wrong max pair. The UI formats values for display.
-            double similarity = m.get(i, j);
-            row.set(j, similarity);
-
+            double similarity = m.get(static_cast<int>(i), static_cast<int>(j));
+            matrix[static_cast<size_t>(i * cols + j)] = similarity;
             if (similarity > max_similarity && i != j)
             {
                 max_similarity = similarity;
-                int nodeId1 = vs_list.at(i);
-                int nodeId2 = vs_list.at(j);
-                max_pair.set("node1", igraph_get_name(nodeId1));
-                max_pair.set("node2", igraph_get_name(nodeId2));
-                max_pair.set("similarity", similarity);
+                max_i = static_cast<int>(i);
+                max_j = static_cast<int>(j);
             }
         }
-        rows.set(i, row);
     }
 
-    result.set("colorMap", colorMap);
+    val data = val::object();
+    data.set("algorithm", "Jaccard Similarity");
+    data.set("nodeIds", copyInt32(node_ids.data(), node_ids.size()));
+    data.set("matrix", copyFloat64(matrix.data(), matrix.size()));
+    data.set("maxI", max_i);
+    data.set("maxJ", max_j);
+    data.set("maxSimilarity", max_similarity < 0 ? 0 : max_similarity);
+
+    val result = val::object();
     result.set("mode", MODE_COLOR_SHADE_DEFAULT);
-    data.set("similarityMatrix", rows);
-    data.set("maxSimilarity", max_pair);
-    data.set("nodes", nodes);
     result.set("data", data);
     igraph_vs_destroy(&vs);
     return result;
@@ -361,60 +363,61 @@ val missing_edge_prediction(int numSamples, int numBins)
     // start=true: continue from the HRG fitted above instead of re-fitting from scratch.
     igraph_hrg_predict(&globalGraph, predicted_edges.vec(), probabilities.vec(), &hrg, true, numSamples, numBins);
 
-    val result = val::object();
-    val colorMap = val::object();
-    val data = val::object();
-    data.set("algorithm", "HRG Missing Edge Prediction");
-
-    val edges = val::array();
-    val edgesData = val::array();
+    struct Predicted
+    {
+        int32_t src;
+        int32_t tar;
+        double prob;
+    };
+    std::vector<Predicted> kept;
     int edgeIndex = 0;
-    int outputIndex = 0;
     for (int i = 0; i + 1 < predicted_edges.size(); i += 2)
     {
         if (edgeIndex >= probabilities.size())
             break;
-
-        int src = predicted_edges.at(i);
-        int tar = predicted_edges.at(i + 1);
-        std::string linkId = std::to_string(src) + '-' + std::to_string(tar);
         igraph_real_t prob = probabilities.at(edgeIndex);
-
-        // Only record edges with probability >= 0.5.
-        // Do not break: probabilities are not guaranteed to be globally sorted.
-        if (prob < 0.5)
-        {
-            edgeIndex++;
-            continue;
-        }
-
-        colorMap.set(src, 0.5);
-        colorMap.set(tar, 0.5);
-        colorMap.set(linkId, 0);
-
-        // add to graph render object (used by Cosmograph)
-        val e = val::object();
-        e.set("source", src);
-        e.set("target", tar);
-        edges.set(outputIndex, e);
-
-        // add to data object
-        std::stringstream stream;
-        val link = val::object();
-        link.set("from", igraph_get_name(src));
-        link.set("to", igraph_get_name(tar));
-
-        stream << std::fixed << std::setprecision(3) << prob * 100;
-        link.set("probability", stream.str() + "%");
-        edgesData.set(outputIndex++, link);
         edgeIndex++;
+        if (prob < 0.5)
+            continue;
+        kept.push_back(Predicted{
+            static_cast<int32_t>(predicted_edges.at(i)),
+            static_cast<int32_t>(predicted_edges.at(i + 1)),
+            prob});
     }
 
-    result.set("colorMap", colorMap);
+    const int totalCount = static_cast<int>(kept.size());
+    const auto byProb = [](const Predicted &a, const Predicted &b)
+    { return a.prob > b.prob; };
+    if (totalCount > MISSING_EDGE_TOP_N)
+    {
+        std::partial_sort(kept.begin(), kept.begin() + MISSING_EDGE_TOP_N, kept.end(), byProb);
+        kept.resize(MISSING_EDGE_TOP_N);
+    }
+    else
+    {
+        std::sort(kept.begin(), kept.end(), byProb);
+    }
+
+    std::vector<int32_t> from(kept.size());
+    std::vector<int32_t> to(kept.size());
+    std::vector<double> prob(kept.size());
+    for (size_t i = 0; i < kept.size(); ++i)
+    {
+        from[i] = kept[i].src;
+        to[i] = kept[i].tar;
+        prob[i] = kept[i].prob;
+    }
+
+    val data = val::object();
+    data.set("algorithm", "HRG Missing Edge Prediction");
+    data.set("from", copyInt32(from.data(), from.size()));
+    data.set("to", copyInt32(to.data(), to.size()));
+    data.set("prob", copyFloat64(prob.data(), prob.size()));
+    data.set("totalCount", totalCount);
+
+    val result = val::object();
     result.set("mode", MODE_COLOR_SHADE_DEFAULT);
-    data.set("predictedEdges", edgesData);
     result.set("data", data);
-    result.set("edges", edges);
     igraph_hrg_destroy(&hrg);
     return result;
 }

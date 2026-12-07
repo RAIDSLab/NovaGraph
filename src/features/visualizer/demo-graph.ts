@@ -239,11 +239,12 @@ export function buildDemoGraphQueries(): string[] {
   const d = generateDemoData();
 
   return [
-    // Schema
-    "CREATE NODE TABLE City(name STRING, country STRING, population INT64, PRIMARY KEY(name))",
-    "CREATE NODE TABLE Company(name STRING, industry STRING, founded INT64, PRIMARY KEY(name))",
+    // Schema. Only types the schema preflight accepts (see schema-inputs):
+    // INT64 is not one of them, and every value here fits in INT32.
+    "CREATE NODE TABLE City(name STRING, country STRING, population INT32, PRIMARY KEY(name))",
+    "CREATE NODE TABLE Company(name STRING, industry STRING, founded INT32, PRIMARY KEY(name))",
     "CREATE NODE TABLE Skill(name STRING, category STRING, PRIMARY KEY(name))",
-    "CREATE NODE TABLE Person(name STRING, age INT64, role STRING, PRIMARY KEY(name))",
+    "CREATE NODE TABLE Person(name STRING, age INT32, role STRING, PRIMARY KEY(name))",
     "CREATE REL TABLE KNOWS(FROM Person TO Person, weight DOUBLE)",
     "CREATE REL TABLE WORKS_AT(FROM Person TO Company, weight DOUBLE)",
     "CREATE REL TABLE LIVES_IN(FROM Person TO City, weight DOUBLE)",

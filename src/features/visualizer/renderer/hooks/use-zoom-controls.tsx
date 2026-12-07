@@ -9,7 +9,7 @@ const SMALLEST_ZOOM_LEVEL = 0.1;
 const ZOOM_DURATION_MS = 320;
 const FIT_DURATION_MS = 420;
 
-type CosmographInstance = CosmographRef<GraphNode, GraphEdge>;
+type CosmographInstance = NonNullable<CosmographRef<GraphNode, GraphEdge>>;
 
 type ZoomTransform = {
   k: number;
