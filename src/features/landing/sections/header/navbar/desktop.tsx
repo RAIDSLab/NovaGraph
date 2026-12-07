@@ -1,6 +1,8 @@
 import { ArrowRight } from "lucide-react";
 import { useNavigate } from "react-router";
 
+import { NAV_SECTIONS, scrollToSection } from "./sections";
+
 import { Button } from "~/components/ui/button";
 import Logo from "~/components/ui/logo";
 import GlowBorderCard from "~/features/landing/glow-border-card";
@@ -25,38 +27,20 @@ export default function DesktopNavbar() {
         >
           <GlowBorderCard hoveredRadius={160}>
             <ul className="flex items-center gap-6 px-6 py-2">
-              <li>
-                <a
-                  href="#home"
-                  className="text-white/50 duration-150 hover:text-white"
-                >
-                  Home
-                </a>
-              </li>
-              <li>
-                <a
-                  href="#teams"
-                  className="text-white/50 duration-150 hover:text-white"
-                >
-                  Teams
-                </a>
-              </li>
-              <li>
-                <a
-                  href="#features"
-                  className="text-white/50 duration-150 hover:text-white"
-                >
-                  Features
-                </a>
-              </li>
-              <li>
-                <a
-                  href="#how-it-works"
-                  className="text-white/50 duration-150 hover:text-white"
-                >
-                  How It Works
-                </a>
-              </li>
+              {NAV_SECTIONS.map(({ id, label }) => (
+                <li key={id}>
+                  <a
+                    href={`#${id}`}
+                    className="text-white/50 duration-150 hover:text-white"
+                    onClick={(event) => {
+                      event.preventDefault();
+                      scrollToSection(id);
+                    }}
+                  >
+                    {label}
+                  </a>
+                </li>
+              ))}
             </ul>
           </GlowBorderCard>
         </nav>

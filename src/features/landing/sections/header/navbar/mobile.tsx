@@ -3,6 +3,8 @@ import gsap from "gsap";
 import { X, Menu, ArrowRight } from "lucide-react";
 import { useNavigate } from "react-router";
 
+import { NAV_SECTIONS, scrollToSection } from "./sections";
+
 import { Button } from "~/components/ui/button";
 import Logo from "~/components/ui/logo";
 
@@ -119,42 +121,24 @@ export default function MobileNavbar() {
 
           <nav className="mt-2">
             <ul ref={listRef} className="flex flex-col space-y-2">
-              <li>
-                <a
-                  href="#home"
-                  className="block px-2 py-3 text-white/80 duration-150 hover:text-white"
-                  onClick={() => setOpen(false)}
-                >
-                  Home
-                </a>
-              </li>
-              <li>
-                <a
-                  href="#teams"
-                  className="block px-2 py-3 text-white/80 duration-150 hover:text-white"
-                  onClick={() => setOpen(false)}
-                >
-                  Teams
-                </a>
-              </li>
-              <li>
-                <a
-                  href="#features"
-                  className="block px-2 py-3 text-white/80 duration-150 hover:text-white"
-                  onClick={() => setOpen(false)}
-                >
-                  Features
-                </a>
-              </li>
-              <li>
-                <a
-                  href="#how-it-works"
-                  className="block px-2 py-3 text-white/80 duration-150 hover:text-white"
-                  onClick={() => setOpen(false)}
-                >
-                  How It Works
-                </a>
-              </li>
+              {NAV_SECTIONS.map(({ id, label }) => (
+                <li key={id}>
+                  <a
+                    href={`#${id}`}
+                    className="block px-2 py-3 text-white/80 duration-150 hover:text-white"
+                    onClick={(event) => {
+                      event.preventDefault();
+                      setOpen(false);
+                      // Wait for the closed menu to unlock page scrolling.
+                      requestAnimationFrame(() =>
+                        requestAnimationFrame(() => scrollToSection(id))
+                      );
+                    }}
+                  >
+                    {label}
+                  </a>
+                </li>
+              ))}
             </ul>
           </nav>
         </div>
