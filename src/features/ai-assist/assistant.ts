@@ -155,6 +155,12 @@ export type AssistContext<T extends AlgorithmLike = AlgorithmLike> = {
    * for an evaluation baseline. Compact rules never use them.
    */
   lean?: boolean;
+  /**
+   * Leave the Cypher rules out of the first request and send them only with
+   * a repair, when a draft was rejected (rules v39). Saves them on every
+   * question that a draft does not need or gets right. Off by default.
+   */
+  cypherRulesOnDemand?: boolean;
   /** One `run_algorithm` tool (the default) or one tool per algorithm. */
   algorithmTools?: AlgorithmToolMode;
   /** Earlier turns of this conversation, oldest first: all of them. */
@@ -545,6 +551,30 @@ export const maxReads = (context: AssistContext) =>
 export const isLean = (context: AssistContext) =>
   context.lean !== false && promptStyle(context) !== "compact";
 
+/** The Cypher rules for this context's style and graph. */
+function cypherRulesFor(context: AssistContext): string {
+  return cypherRules(
+    rulesFor(
+      context.rules.cypher,
+      isLean(context) ? promptStyle(context) : "compact"
+    ),
+    context.graph
+  );
+}
+
+/**
+ * The request a repair builds on. With the Cypher rules on demand, they are
+ * added to the first system block here, where they would have been.
+ */
+function repairBase(request: ChatRequest, context: AssistContext): ChatRequest {
+  if (!context.cypherRulesOnDemand) return request;
+  const [rules, ...rest] = request.system;
+  return {
+    ...request,
+    system: [`${rules}\n\n${cypherRulesFor(context)}`, ...rest],
+  };
+}
+
 /** What the calls for this question have used so far, for the model. */
 function meterOf(trace: AssistTrace, extra: Partial<Meter> = {}): Meter {
   const sum = (key: "inputTokens" | "outputTokens") => {
@@ -616,12 +646,7 @@ export function buildRequest(
   if (custom && !descriptive) rules.push(CUSTOM_ALGORITHM_ROUTING);
   if (custom && edgeTableNames.length > 1) rules.push(CUSTOM_ALGORITHM_TABLES);
   if (withQueries) {
-    rules.push(
-      cypherRules(
-        rulesFor(context.rules.cypher, isLean(context) ? style : "compact"),
-        context.graph
-      )
-    );
+    if (!context.cypherRulesOnDemand) rules.push(cypherRulesFor(context));
     tools.push(cypherTool);
   }
   const shared = sharedResult(context);
@@ -1816,7 +1841,7 @@ export async function runAssist<T extends AlgorithmLike>(
     const retry = await call(
       chat,
       {
-        ...request,
+        ...repairBase(request, context),
         messages: [
           // The earlier turns stay; only the question message is replaced.
           ...request.messages.slice(0, -1),
