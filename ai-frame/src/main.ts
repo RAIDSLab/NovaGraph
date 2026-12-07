@@ -21,9 +21,35 @@ function setTheme(theme: "light" | "dark") {
   document.documentElement.dataset.theme = theme;
 }
 
+/**
+ * The settings page only runs inside the app. `frame-ancestors` already stops
+ * other sites from embedding it; this also refuses a top-level visit, so the
+ * key form is never shown outside the app. `ancestorOrigins` (not in Firefox)
+ * adds a check of the parent's origin where the browser offers it.
+ */
+function embeddedByApp(appOrigin: string): boolean {
+  if (window.parent === window) return false;
+  const ancestors = (
+    window.location as Location & { ancestorOrigins?: DOMStringList }
+  ).ancestorOrigins;
+  return !ancestors || ancestors.length === 0 || ancestors[0] === appOrigin;
+}
+
+function showOnlyInApp(appOrigin: string) {
+  const message = document.createElement("p");
+  message.textContent = "AI settings open from inside NovaGraph. ";
+  const link = document.createElement("a");
+  link.href = `${appOrigin}/`;
+  link.textContent = "Open NovaGraph";
+  message.append(link);
+  root.replaceChildren(message);
+}
+
 if (!appOrigin) {
   root.textContent =
     "This AI frame was built without VITE_APP_ORIGIN, so it cannot be used.";
+} else if (!embeddedByApp(appOrigin)) {
+  showOnlyInApp(appOrigin);
 } else {
   void start(appOrigin);
 }
@@ -69,10 +95,8 @@ async function start(appOrigin: string) {
     host.postStatus();
   });
 
-  if (window.parent !== window) {
-    window.parent.postMessage(
-      { type: AI_FRAME_READY, version: AI_PROTOCOL_VERSION },
-      appOrigin
-    );
-  }
+  window.parent.postMessage(
+    { type: AI_FRAME_READY, version: AI_PROTOCOL_VERSION },
+    appOrigin
+  );
 }
