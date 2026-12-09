@@ -727,7 +727,7 @@ function Body({ turn, actions }: { turn: Turn; actions: TurnActions }) {
       const { manifest, code, explanation } = outcome.draft;
       return (
         <div className="space-y-2.5">
-          <Kind label="Custom algorithm" status={<RunState ran={!!record} />} />
+          <Kind label="NEW algorithm" status={<RunState ran={!!record} />} />
           <p className="font-semibold text-typography-primary">
             {manifest.name}
           </p>

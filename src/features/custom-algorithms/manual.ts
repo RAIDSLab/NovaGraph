@@ -144,7 +144,7 @@ export function manualManifest(input: ManualEditorInput): ManualManifestResult {
   const name =
     input.name.trim() ||
     input.ai?.draft.manifest.name.trim() ||
-    "Custom algorithm";
+    "NEW algorithm";
   const description =
     input.ai?.draft.manifest.description.trim() ||
     "Algorithm written in the Code tab.";

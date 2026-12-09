@@ -176,7 +176,7 @@ export default observer(function AlgorithmCodeTabContent() {
           <Input
             id="algorithm-name"
             value={name}
-            placeholder="Custom algorithm"
+            placeholder="NEW algorithm"
             className="h-8"
             onChange={(event) => setAlgorithmMeta({ name: event.target.value })}
           />

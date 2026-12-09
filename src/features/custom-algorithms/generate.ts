@@ -609,7 +609,7 @@ export function draftFromText(
   if (!code || !spec.output) return null;
   return {
     manifest: {
-      name: spec.name || "Custom algorithm",
+      name: spec.name || "NEW algorithm",
       description: spec.task,
       output: spec.output as CustomManifest["output"],
       params: [],
