@@ -207,10 +207,10 @@ else
 fi
 
 echo ""
-echo "Please select AI assist:"
+echo "Please select Copilot:"
 echo ""
 echo -e "  1. off - No AI entry points ${GREEN}(default)${NC}"
-echo "  2. on  - Natural-language assist; the AI settings page is served on its own port"
+echo "  2. on  - NovaGraph Copilot; the AI settings page is served on its own port"
 echo ""
 echo -n "Enter your choice [1-2] (default: 1): "
 read -r ai_input
@@ -247,7 +247,7 @@ fi
 
 # Validate AI assist
 if ! [[ "$AI_ASSIST_NUM" =~ ^[1-2]$ ]]; then
-    echo -e "${RED}Error: AI assist must be 1 or 2${NC}"
+    echo -e "${RED}Error: Copilot must be 1 or 2${NC}"
     exit 1
 fi
 
@@ -290,7 +290,7 @@ echo "  Mode: ${KUZU_TYPE} ${KUZU_MODE}"
 echo "  Service: ${SERVICE}"
 echo "  Action: ${ACTION_DISPLAY}"
 echo "  Benchmark timing: ${BENCHMARK_TIMING_DISPLAY}"
-echo "  AI assist: ${AI_DISPLAY}"
+echo "  Copilot: ${AI_DISPLAY}"
 echo ""
 
 # Execute Docker commands based on service and action

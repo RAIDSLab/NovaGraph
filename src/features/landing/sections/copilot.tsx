@@ -20,7 +20,7 @@ const EXAMPLE = {
 
 const CAPABILITIES = [
   {
-    title: "Ask in Plain Language",
+    title: "Ask in Natural Language",
     description:
       "Describe what to find out. Copilot picks a built-in algorithm and fills in its dialog, or drafts a read-only Cypher query.",
     icon: MessageSquareText,
@@ -67,7 +67,7 @@ export default function Copilot() {
         <div className="text-center space-y-2">
           <h1 className="text-2xl font-medium">NovaGraph Copilot</h1>
           <p className="text-white/50">
-            Graph questions in plain language, turned into analyses to review
+            Graph questions in natural language, turned into analyses to review
             and run
           </p>
         </div>
