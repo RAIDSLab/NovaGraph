@@ -3,15 +3,25 @@ import { useMemo } from "react";
 import { ClickableNodeLabel } from "../../components/clickable-node-label";
 import { NodeScoreResultsPanel } from "../../components/node-score-results-panel";
 import { WhatThisMeansSection } from "../../components/what-this-means-section";
-
 import { createGraphAlgorithm, type GraphAlgorithmResult } from "../types";
 
 import type { EigenvectorCentralityOutputData } from "~/igraph/algorithms/Centrality/IgraphEigenvectorCentrality";
 
 export const eigenvectorCentrality =
   createGraphAlgorithm<EigenvectorCentralityOutputData>({
+    id: "eigenvector-centrality",
     title: "Eigenvector Centrality",
-    description: "Measures the influence of a node in a network.",
+    description:
+      "Measures the influence of a node: a node scores high when its neighbours are themselves well connected and important.",
+    ai: {
+      questions: [
+        "Whose importance comes from having important neighbours?",
+        // Kept in the first two, which compact prompts keep: without it,
+        // "well-connected neighbours" went to Local Clustering (rules v27).
+        "Who is linked to well-connected nodes?",
+        "Rank nodes by the prestige of their contacts",
+      ],
+    },
     inputs: [],
     wasmFunction: async (igraphController, _) => {
       return await igraphController.eigenvectorCentrality();
@@ -47,34 +57,34 @@ function EigenvectorCentrality(
         </p>
 
         {top && (
-          <div className="flex flex-col gap-1.5 text-sm">
-            <div className="flex items-start justify-between gap-4">
+          <div className="flex flex-wrap gap-x-6 gap-y-1 text-sm">
+            <div className="flex min-w-0 items-baseline gap-1.5">
               <span className="text-typography-secondary">
                 Most Central Node:
               </span>
               <ClickableNodeLabel
                 label={top.node}
-                className="min-w-0 text-right font-medium break-words whitespace-normal"
+                className="min-w-0 font-medium break-words whitespace-normal"
               />
             </div>
-            <div className="flex items-start justify-between gap-4">
+            <div className="flex min-w-0 items-baseline gap-1.5">
               <span className="text-typography-secondary">
                 Max Centrality Score:
               </span>
-              <span className="min-w-0 text-right font-medium text-typography-primary break-words">
+              <span className="min-w-0 font-medium text-typography-primary break-words">
                 {top.score.toFixed(2)}
               </span>
             </div>
-            <div className="flex items-start justify-between gap-4">
+            <div className="flex min-w-0 items-baseline gap-1.5">
               <span className="text-typography-secondary">Eigenvalue:</span>
-              <span className="min-w-0 text-right font-medium text-typography-primary break-words">
+              <span className="min-w-0 font-medium text-typography-primary break-words">
                 {eigenvalue.toFixed(2)}
               </span>
             </div>
-            <div className="flex items-start justify-between gap-4">
+            <div className="flex min-w-0 items-baseline gap-1.5">
               <span className="text-typography-secondary">Nodes Analyzed:</span>
-              <span className="min-w-0 text-right font-medium text-typography-primary break-words">
-                {items.length}
+              <span className="min-w-0 font-medium text-typography-primary break-words">
+                {props.data.totalCount ?? items.length}
               </span>
             </div>
           </div>
@@ -85,6 +95,7 @@ function EigenvectorCentrality(
         items={items}
         title="Centralities"
         scoreHeader="Centrality"
+        totalCount={props.data.totalCount}
       />
 
       <WhatThisMeansSection>

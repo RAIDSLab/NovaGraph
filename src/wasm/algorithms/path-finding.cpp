@@ -9,7 +9,7 @@ val dijkstra_source_to_target(igraph_integer_t src, igraph_integer_t tar)
     IGraphVectorInt vertices, edges;
     bool hasWeights = VECTOR(globalWeights) != NULL;
     int edges_count = 0;
-    int total_weight = 0;
+    double total_weight = 0;
 
     igraph_get_shortest_path_dijkstra(&globalGraph, vertices.vec(), edges.vec(), src, tar, igraph_weights(), IGRAPH_OUT);
 
@@ -54,7 +54,11 @@ val dijkstra_source_to_target(igraph_integer_t src, igraph_integer_t tar)
     result.set("colorMap", colorMap);
     result.set("mode", MODE_COLOR_SHADE_DEFAULT);
     data.set("path", path);
-    if (hasWeights)
+    // Empty vertex list = target unreachable. source == target gives [src]
+    // (reachable, zero steps), which the UI must not treat as unreachable.
+    bool reachable = vertices.size() > 0;
+    data.set("reachable", reachable);
+    if (hasWeights && reachable)
         data.set("totalWeight", total_weight);
     result.set("data", data);
     return result;
@@ -83,14 +87,16 @@ val dijkstra_source_to_all(igraph_integer_t src)
         igraph_vector_int_t p = paths.at(i);
         igraph_vector_int_t e = edges.at(i);
         int edges_count = 0;
-        int path_weight = 0;
+        double path_weight = 0;
         val pathDetails = val::object();
 
         int pLength = igraph_vector_int_size(&p);
-        igraph_integer_t dest = VECTOR(p)[pLength - 1];
 
-        // skip if path is to itself or if unreachable
-        if (dest == src || pLength == 0)
+        // skip if unreachable (empty path) or if path is to itself
+        if (pLength == 0)
+            continue;
+        igraph_integer_t dest = VECTOR(p)[pLength - 1];
+        if (dest == src)
             continue;
 
         pathDetails.set("target", igraph_get_name(dest));
@@ -156,7 +162,7 @@ val yen_source_to_target(igraph_integer_t src, igraph_integer_t tar, igraph_inte
     {
         igraph_vector_int_t p = paths.at(i);
         igraph_vector_int_t e = edges.at(i);
-        int path_weight = 0;
+        double path_weight = 0;
 
         val pathDetails = val::object();
         pathDetails.set("num", i + 1);
@@ -203,7 +209,7 @@ val bf_source_to_target(igraph_integer_t src, igraph_integer_t tar)
     IGraphVectorInt vertices, edges;
     bool hasWeights = VECTOR(globalWeights) != NULL;
     int edges_count = 0;
-    int total_weight = 0;
+    double total_weight = 0;
 
     igraph_get_shortest_path_bellman_ford(&globalGraph, vertices.vec(), edges.vec(), src, tar, igraph_weights(), IGRAPH_OUT);
 
@@ -248,7 +254,11 @@ val bf_source_to_target(igraph_integer_t src, igraph_integer_t tar)
     result.set("colorMap", colorMap);
     result.set("mode", MODE_COLOR_SHADE_DEFAULT);
     data.set("path", path);
-    if (hasWeights)
+    // Empty vertex list = target unreachable. source == target gives [src]
+    // (reachable, zero steps), which the UI must not treat as unreachable.
+    bool reachable = vertices.size() > 0;
+    data.set("reachable", reachable);
+    if (hasWeights && reachable)
         data.set("totalWeight", total_weight);
     result.set("data", data);
     return result;
@@ -277,13 +287,16 @@ val bf_source_to_all(igraph_integer_t src)
         igraph_vector_int_t p = paths.at(i);
         igraph_vector_int_t e = edges.at(i);
         int edges_count = 0;
-        int path_weight = 0;
+        double path_weight = 0;
         val pathDetails = val::object();
 
         int pLength = igraph_vector_int_size(&p);
-        igraph_integer_t dest = VECTOR(p)[pLength - 1];
 
-        if (dest == src || pLength == 0)
+        // skip if unreachable (empty path) or if path is to itself
+        if (pLength == 0)
+            continue;
+        igraph_integer_t dest = VECTOR(p)[pLength - 1];
+        if (dest == src)
             continue;
 
         pathDetails.set("target", igraph_get_name(dest));
@@ -388,9 +401,11 @@ val bfs(igraph_integer_t src)
 
 val dfs(igraph_integer_t src)
 {
-    IGraphVectorInt order, dist, order_out;
+    IGraphVectorInt order, order_out, parents;
 
-    igraph_dfs(&globalGraph, src, IGRAPH_OUT, false, order.vec(), order_out.vec(), NULL, dist.vec(), NULL, NULL, NULL);
+    // With unreachable=false, igraph pads `order` / `order_out` with -1 for
+    // vertices that were never reached; those entries must be skipped.
+    igraph_dfs(&globalGraph, src, IGRAPH_OUT, false, order.vec(), order_out.vec(), parents.vec(), NULL, NULL, NULL, NULL);
 
     val result = val::object();
     val colorMap = val::object();
@@ -401,38 +416,38 @@ val dfs(igraph_integer_t src)
 
     val subtrees = val::array();
     std::unordered_set<int> visited;
-    val tree = val::array();
-    int tree_index;
     int subtree_index = 0;
+    size_t pre_pos = 0; // cursor into the pre-order (discovery) sequence
 
     std::unordered_map<int, int> fm;
-    for (igraph_integer_t i = 0; i < order_out.size(); ++i)
+    for (size_t i = 0; i < order_out.size(); ++i)
     {
         int node = order_out.at(i);
-        if (visited.find(node) == visited.end())
+        if (node < 0 || visited.find(node) != visited.end())
+            continue;
+
+        // Each branch = the discovery-order run that ends at the next vertex to finish.
+        val tree = val::array();
+        int tree_index = 0;
+        while (pre_pos < order.size())
         {
-            tree = val::array();
-            tree_index = 0;
-            for (igraph_integer_t j; j < order.size(); ++j)
-            {
-                int orderNode = order.at(j);
-                if (visited.find(orderNode) != visited.end())
-                    continue;
+            int orderNode = order.at(pre_pos++);
+            if (orderNode < 0 || visited.find(orderNode) != visited.end())
+                continue;
 
-                visited.insert(orderNode);
-                fm[orderNode] = subtree_index;
-                tree.set(tree_index++, igraph_get_name(orderNode));
-                if (orderNode == node)
-                    break;
-            }
+            visited.insert(orderNode);
+            fm[orderNode] = subtree_index;
+            tree.set(tree_index++, igraph_get_name(orderNode));
+            if (orderNode == node)
+                break;
+        }
 
-            if (tree_index > 0)
-            {
-                val t = val::object();
-                t.set("num", subtree_index + 1);
-                t.set("tree", tree);
-                subtrees.set(subtree_index++, t);
-            }
+        if (tree_index > 0)
+        {
+            val t = val::object();
+            t.set("num", subtree_index + 1);
+            t.set("tree", tree);
+            subtrees.set(subtree_index++, t);
         }
     }
 
@@ -444,8 +459,30 @@ val dfs(igraph_integer_t src)
 
     result.set("colorMap", colorMap);
     result.set("mode", MODE_COLOR_SHADE_ERROR);
-    data.set("nodesFound", visited.size());
+    data.set("nodesFound", (int)visited.size());
     data.set("subtrees", subtrees);
+
+    // The DFS tree in discovery order: treeNodes[i] is a vertex name and
+    // treeParents[i] the index of its parent in treeNodes (-1 for the root).
+    val treeNodes = val::array();
+    val treeParents = val::array();
+    std::unordered_map<int, int> position;
+    int tree_size = 0;
+    for (size_t i = 0; i < order.size(); ++i)
+    {
+        int node = order.at(i);
+        if (node < 0 || position.count(node))
+            continue;
+        int parent = parents.at(node);
+        auto found = position.find(parent);
+        position[node] = tree_size;
+        treeNodes.set(tree_size, igraph_get_name(node));
+        treeParents.set(tree_size, found == position.end() ? -1 : found->second);
+        ++tree_size;
+    }
+    data.set("treeNodes", treeNodes);
+    data.set("treeParents", treeParents);
+
     result.set("data", data);
     return result;
 }
@@ -455,7 +492,7 @@ val randomWalk(igraph_integer_t start, int steps)
     IGraphVectorInt vertices, edges;
     bool hasWeights = VECTOR(globalWeights) != NULL;
 
-    igraph_random_walk(&globalGraph, NULL, vertices.vec(), edges.vec(), start, IGRAPH_OUT, steps, IGRAPH_RANDOM_WALK_STUCK_RETURN);
+    igraph_random_walk(&globalGraph, igraph_weights(), vertices.vec(), edges.vec(), start, IGRAPH_OUT, steps, IGRAPH_RANDOM_WALK_STUCK_RETURN);
 
     val result = val::object();
     val colorMap = val::object();
@@ -526,7 +563,7 @@ val min_spanning_tree(void)
     data.set("weighted", hasWeights);
     data.set("maxEdges", igraph_ecount(&globalGraph));
 
-    int total_weight = 0;
+    double total_weight = 0;
     val edgesArray = val::array();
     for (int i = 0; i < edges.size(); ++i)
     {

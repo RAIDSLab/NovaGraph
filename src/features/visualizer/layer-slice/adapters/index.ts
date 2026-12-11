@@ -1,11 +1,13 @@
+import { edgeKey, resolveLabel, resolveLabels } from "../build-label-to-id";
+import type { SliceContext, SliceStep } from "../types";
+
 import {
   componentSteps,
+  membershipSteps,
   nodePathHopSteps,
   nodePrefixSteps,
   pathHopSteps,
 } from "./helpers";
-import { edgeKey, resolveLabel, resolveLabels } from "../build-label-to-id";
-import type { SliceContext, SliceStep } from "../types";
 
 import type { BFSOutputData } from "~/igraph/algorithms/PathFinding/IgraphBFS";
 import type { DFSOutputData } from "~/igraph/algorithms/PathFinding/IgraphDFS";
@@ -71,14 +73,26 @@ export function sccSliceSteps(
   data: SCCOutputData,
   ctx: SliceContext
 ): SliceStep[] {
-  return componentSteps(data.components, ctx);
+  if (data.membership && ctx.nodeIds) {
+    return membershipSteps(data.membership, ctx.nodeIds, "Component");
+  }
+  return componentSteps(
+    data.components.map((component) => component.members),
+    ctx
+  );
 }
 
 export function wccSliceSteps(
   data: WCCOutputData,
   ctx: SliceContext
 ): SliceStep[] {
-  return componentSteps(data.components, ctx);
+  if (data.membership && ctx.nodeIds) {
+    return membershipSteps(data.membership, ctx.nodeIds, "Component");
+  }
+  return componentSteps(
+    data.components.map((component) => component.members),
+    ctx
+  );
 }
 
 export function dijkstraAToBSliceSteps(

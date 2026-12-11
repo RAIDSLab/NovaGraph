@@ -25,9 +25,19 @@ export type JsonQueryCell = {
   value: unknown;
 };
 
+/** A path (`MATCH p = ...`) or a list of nodes (`collect(n)`). */
+export type NodesQueryCell = {
+  kind: "nodes";
+  nodes: NodeQueryCell[];
+  /** True for a path: consecutive nodes are joined by an edge. */
+  path: boolean;
+  value: unknown;
+};
+
 export type ClassifiedCell =
   | NodeQueryCell
   | EdgeQueryCell
+  | NodesQueryCell
   | ScalarQueryCell
   | JsonQueryCell;
 
@@ -55,7 +65,15 @@ function formatInternalId(id: unknown): string | null {
  * queryResultColorMapExtraction: nodes have `_id`+`_label` and no `_src`/`_dst`;
  * edges also have `_src`/`_dst`. `_id` internals are only used to build kuzu ids.
  */
-export function classifyQueryValue(value: unknown): ClassifiedCell {
+export function classifyQueryValue(boxed: unknown): ClassifiedCell {
+  // Kùzu returns INT64 (and some other) values as boxed objects.
+  const value =
+    boxed instanceof Number ||
+    boxed instanceof String ||
+    boxed instanceof Boolean
+      ? boxed.valueOf()
+      : boxed;
+
   if (
     value === null ||
     typeof value === "string" ||
@@ -66,8 +84,20 @@ export function classifyQueryValue(value: unknown): ClassifiedCell {
     return { kind: "scalar", value };
   }
 
+  if (Array.isArray(value)) {
+    const nodes = nodeList(value);
+    return nodes
+      ? { kind: "nodes", nodes, path: false, value }
+      : { kind: "json", value };
+  }
+
   if (!isRecord(value)) {
     return { kind: "json", value };
+  }
+
+  if (Array.isArray(value._nodes) && Array.isArray(value._rels)) {
+    const nodes = nodeList(value._nodes);
+    if (nodes) return { kind: "nodes", nodes, path: true, value };
   }
 
   const hasId = value._id != null;
@@ -104,6 +134,18 @@ export function classifyQueryValue(value: unknown): ClassifiedCell {
   return { kind: "json", value };
 }
 
+/** The nodes of a non-empty array whose items are all nodes, else null. */
+function nodeList(items: unknown[]): NodeQueryCell[] | null {
+  if (items.length === 0) return null;
+  const nodes: NodeQueryCell[] = [];
+  for (const item of items) {
+    const cell = classifyQueryValue(item);
+    if (cell.kind !== "node") return null;
+    nodes.push(cell);
+  }
+  return nodes;
+}
+
 export function stringifyQueryValue(value: unknown): string {
   if (value === null || value === undefined) return "";
   if (typeof value === "bigint") return String(value);
@@ -131,6 +173,12 @@ export function stringifyQueryCell(cell: ClassifiedCell): string {
       return `${cell.label} ${cell.kuzuId} ${stringifyQueryValue(cell.raw)}`;
     case "edge":
       return `${cell.relLabel} ${cell.sourceId} ${cell.targetId} ${stringifyQueryValue(cell.raw)}`;
+    case "nodes":
+      return (
+        cell.nodes.map((node) => node.label + " " + node.kuzuId).join(" ") +
+        " " +
+        stringifyQueryValue(cell.value)
+      );
     case "json":
       return stringifyQueryValue(cell.value);
   }
@@ -156,6 +204,8 @@ export function parseQueryRows(objects: unknown[]): ParsedQueryRows {
       row[key] = cell;
       if (cell.kind === "node") {
         nodeIds.add(cell.kuzuId);
+      } else if (cell.kind === "nodes") {
+        for (const node of cell.nodes) nodeIds.add(node.kuzuId);
       } else if (cell.kind === "edge") {
         edgeKeys.add(`${cell.sourceId}-${cell.targetId}`);
       }

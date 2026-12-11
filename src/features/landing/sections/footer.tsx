@@ -15,7 +15,7 @@ export default function Footer() {
       </div>
       <Button variant="ghost" size="icon" asChild>
         <a
-          href="https://github.com/unswdb/novagraph"
+          href="https://github.com/RAIDSLab/NovaGraph"
           target="_blank"
           rel="noopener noreferrer"
           aria-label="NovaGraph GitHub"

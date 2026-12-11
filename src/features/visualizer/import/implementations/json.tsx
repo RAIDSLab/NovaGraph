@@ -22,6 +22,10 @@ import {
   createSwitchInput,
   createTextInput,
 } from "~/features/visualizer/inputs";
+import {
+  countJsonRecords,
+  refuseImportOverBudget,
+} from "~/features/visualizer/scale-budget";
 
 const validateNodesJSON = async (file: File | undefined) => {
   if (!file)
@@ -196,14 +200,25 @@ export const ImportJSON: ImportOption = {
     const nodeTableName = nodesFile.name.replace(/\.json$/i, "");
     const edgeTableName = edgesFile.name.replace(/\.json$/i, "");
 
+    refuseImportOverBudget(
+      countJsonRecords(nodesText),
+      countJsonRecords(edgesText)
+    );
+
     let databaseCreated = false;
     try {
       if (isPersistent) {
-        await controller.db.createDatabase(databaseName, { isDirected: directed, persistent: true });
+        await controller.db.createDatabase(databaseName, {
+          isDirected: directed,
+          persistent: true,
+        });
         databaseCreated = true;
         await controller.db.connectToDatabase(databaseName);
       } else {
-        await controller.db.createDatabase(databaseName, { isDirected: directed, persistent: false });
+        await controller.db.createDatabase(databaseName, {
+          isDirected: directed,
+          persistent: false,
+        });
         databaseCreated = true;
       }
 

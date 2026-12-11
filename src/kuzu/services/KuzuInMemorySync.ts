@@ -1,12 +1,15 @@
 // @ts-ignore
 import kuzu from "kuzu-wasm/sync";
 
+import type { GraphRefresh } from "../helpers/graph-refresh";
+
 import KuzuBaseService from "./KuzuBaseService";
 import type { DatabaseMetadata } from "./KuzuDatabaseRecovery";
 import {
   getProblematicDatabases,
   markDatabaseAsProblematic,
   unmarkDatabaseAsProblematic,
+  isMemoryError,
   shouldTriggerRecovery,
   type DatabaseRecoveryCallback,
 } from "./KuzuDatabaseRecovery";
@@ -27,15 +30,13 @@ export default class KuzuInMemorySync extends KuzuBaseService {
     super();
 
     // Set up error listeners for crash detection
-    if (typeof window !== 'undefined') {
-      window.addEventListener('error', (event) => {
-        if (
-          event.message?.includes('Out of Memory') ||
-          event.message?.includes('memory') ||
-          event.message?.includes('crash')
-        ) {
+    if (typeof window !== "undefined") {
+      window.addEventListener("error", (event) => {
+        if (event.message && isMemoryError(event.message)) {
           if (this.currentDatabaseName) {
-            console.warn(`[KuzuInMemorySync] Detected crash, marking '${this.currentDatabaseName}' as problematic`);
+            console.warn(
+              `[KuzuInMemorySync] Detected crash, marking '${this.currentDatabaseName}' as problematic`
+            );
             markDatabaseAsProblematic(this.currentDatabaseName);
           }
         }
@@ -86,14 +87,16 @@ export default class KuzuInMemorySync extends KuzuBaseService {
           }
 
           // Trigger custom event for UI updates
-          if (typeof window !== 'undefined') {
-            window.dispatchEvent(new CustomEvent('kuzu-database-switched', {
-              detail: {
-                failedDatabase: failedDatabaseName,
-                switchedToDatabase: defaultName,
-                reason,
-              }
-            }));
+          if (typeof window !== "undefined") {
+            window.dispatchEvent(
+              new CustomEvent("kuzu-database-switched", {
+                detail: {
+                  failedDatabase: failedDatabaseName,
+                  switchedToDatabase: defaultName,
+                  reason,
+                },
+              })
+            );
           }
 
           return true;
@@ -135,14 +138,16 @@ export default class KuzuInMemorySync extends KuzuBaseService {
       }
 
       // Trigger custom event for UI updates
-      if (typeof window !== 'undefined') {
-        window.dispatchEvent(new CustomEvent('kuzu-database-switched', {
-          detail: {
-            failedDatabase: failedDatabaseName,
-            switchedToDatabase: targetDatabase,
-            reason,
-          }
-        }));
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(
+          new CustomEvent("kuzu-database-switched", {
+            detail: {
+              failedDatabase: failedDatabaseName,
+              switchedToDatabase: targetDatabase,
+              reason,
+            },
+          })
+        );
       }
 
       return true;
@@ -251,7 +256,9 @@ export default class KuzuInMemorySync extends KuzuBaseService {
         `Database '${dbName}' is marked as problematic and will not be connected`
       );
       if (!recovered) {
-        throw new Error(`Database '${dbName}' is marked as problematic and recovery failed`);
+        throw new Error(
+          `Database '${dbName}' is marked as problematic and recovery failed`
+        );
       }
       return;
     }
@@ -264,12 +271,20 @@ export default class KuzuInMemorySync extends KuzuBaseService {
     try {
       // Try a lightweight health check query
       try {
-        const healthCheckResult = dbInfo.connection.query("MATCH (n) RETURN count(n) LIMIT 1");
+        const healthCheckResult = dbInfo.connection.query(
+          "MATCH (n) RETURN count(n) LIMIT 1"
+        );
         healthCheckResult.close();
       } catch (healthCheckError: any) {
         // Health check failed, mark as problematic and try to recover
-        const errorMsg = healthCheckError instanceof Error ? healthCheckError.message : String(healthCheckError);
-        console.warn(`[KuzuInMemorySync] Health check failed for '${dbName}':`, errorMsg);
+        const errorMsg =
+          healthCheckError instanceof Error
+            ? healthCheckError.message
+            : String(healthCheckError);
+        console.warn(
+          `[KuzuInMemorySync] Health check failed for '${dbName}':`,
+          errorMsg
+        );
         markDatabaseAsProblematic(dbName);
 
         const recovered = await this.recoverFromDatabaseFailure(
@@ -277,7 +292,9 @@ export default class KuzuInMemorySync extends KuzuBaseService {
           `Database '${dbName}' failed health check: ${errorMsg}`
         );
         if (!recovered) {
-          throw new Error(`Database '${dbName}' failed health check: ${errorMsg}`);
+          throw new Error(
+            `Database '${dbName}' failed health check: ${errorMsg}`
+          );
         }
         return;
       }
@@ -296,7 +313,8 @@ export default class KuzuInMemorySync extends KuzuBaseService {
       // remove it from the problematic list
       unmarkDatabaseAsProblematic(dbName);
     } catch (error: any) {
-      const errorMessage = error instanceof Error ? error.message : String(error);
+      const errorMessage =
+        error instanceof Error ? error.message : String(error);
 
       // If this is a recoverable error, try to recover
       if (shouldTriggerRecovery(errorMessage)) {
@@ -339,7 +357,7 @@ export default class KuzuInMemorySync extends KuzuBaseService {
 
     // Filter out problematic databases
     const problematicDatabases = getProblematicDatabases();
-    return allDatabases.filter(db => !problematicDatabases.has(db));
+    return allDatabases.filter((db) => !problematicDatabases.has(db));
   }
 
   /**
@@ -456,36 +474,41 @@ export default class KuzuInMemorySync extends KuzuBaseService {
   /**
    * Execute query with automatic recovery on database failure
    */
-  executeQuery(query: string): any {
+  executeQuery(query: string, options?: { graphRefresh?: GraphRefresh }): any {
     this.checkInitialization();
 
     try {
-      const result = super.executeQuery(query);
-      return result;
+      return super.executeQuery(query, options);
     } catch (error: any) {
-      const errorMessage = error instanceof Error ? error.message : String(error);
+      const errorMessage =
+        error instanceof Error ? error.message : String(error);
 
       // Check if this is a recoverable error
       if (this.currentDatabaseName && shouldTriggerRecovery(errorMessage)) {
         const failedDb = this.currentDatabaseName;
-        console.error(`[KuzuInMemorySync] Error detected with database '${failedDb}':`, errorMessage);
+        console.error(
+          `[KuzuInMemorySync] Error detected with database '${failedDb}':`,
+          errorMessage
+        );
         markDatabaseAsProblematic(failedDb);
 
         // Attempt recovery (async, but we can't await in sync method)
         this.recoverFromDatabaseFailure(
           failedDb,
           `Query execution error: ${errorMessage}`
-        ).then((recovered) => {
-          if (recovered && this.recoveryCallback) {
-            this.recoveryCallback({
-              failedDatabase: failedDb,
-              switchedToDatabase: this.currentDatabaseName || "unknown",
-              reason: `Query execution error: ${errorMessage}`,
-            });
-          }
-        }).catch((recoveryError) => {
-          console.error("[KuzuInMemorySync] Recovery failed:", recoveryError);
-        });
+        )
+          .then((recovered) => {
+            if (recovered && this.recoveryCallback) {
+              this.recoveryCallback({
+                failedDatabase: failedDb,
+                switchedToDatabase: this.currentDatabaseName || "unknown",
+                reason: `Query execution error: ${errorMessage}`,
+              });
+            }
+          })
+          .catch((recoveryError) => {
+            console.error("[KuzuInMemorySync] Recovery failed:", recoveryError);
+          });
 
         // Re-throw the original error
         throw error;

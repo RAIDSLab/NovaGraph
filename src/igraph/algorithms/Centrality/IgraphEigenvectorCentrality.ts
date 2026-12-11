@@ -3,11 +3,10 @@ import type {
   GraphModule,
   KuzuToIgraphParseResult,
 } from "../../types";
-import { createMapIdBack, mapColorMapIds } from "../../utils/mapIdBack";
+import { parseScoreResult } from "../../utils/denseResult";
 
-import { _parseCentralities, type CentralityItem } from "./util";
+import type { CentralityItem } from "./util";
 
-import type { GraphNode } from "~/features/visualizer/types";
 import { runTimedIgraphAlgorithm } from "~/igraph/utils/runIgraphAlgo";
 import type { AlgorithmTimedResult } from "~/igraph/utils/runIgraphAlgo";
 
@@ -15,6 +14,10 @@ export type EigenvectorCentralityOutputData<T = string> = {
   algorithm: string;
   eigenvalue: number;
   centralities: CentralityItem<T>[];
+  scores?: Float64Array;
+  shownCount?: number;
+  totalCount?: number;
+  truncated?: boolean;
 };
 
 export type EigenvectorCentralityResult<T = string> =
@@ -22,40 +25,18 @@ export type EigenvectorCentralityResult<T = string> =
     data: EigenvectorCentralityOutputData<T>;
   };
 
-function _parseResult(
-  IgraphToKuzu: Map<number, string>,
-  nodesMap: Map<string, GraphNode>,
-  algorithmResult: EigenvectorCentralityResult<number>
-): EigenvectorCentralityResult {
-  const { mapIdBack, mapLabelBack } = createMapIdBack(IgraphToKuzu, nodesMap);
-
-  const { data, mode, colorMap = {}, sizeMap = {} } = algorithmResult;
-
-  return {
-    mode,
-    colorMap: mapColorMapIds(colorMap, mapIdBack),
-    sizeMap: mapColorMapIds(sizeMap, mapIdBack),
-    data: {
-      algorithm: data.algorithm ?? "Eigenvector Centrality",
-      eigenvalue: data.eigenvalue ?? 0,
-      centralities: _parseCentralities(data.centralities, mapLabelBack),
-    },
-  };
-}
-
 export async function igraphEigenvectorCentrality(
   igraphMod: GraphModule,
   graphData: KuzuToIgraphParseResult
 ): Promise<AlgorithmTimedResult<EigenvectorCentralityResult>> {
   return runTimedIgraphAlgorithm(
     igraphMod,
-    (m) =>
-    m.eigenvector_centrality(),
+    (m) => m.eigenvector_centrality(),
     (wasmResult) =>
-      _parseResult(
-        graphData.IgraphToKuzuMap,
-        graphData.nodesMap,
-        wasmResult
-      )
+      parseScoreResult(graphData, wasmResult, {
+        listKey: "centralities",
+        valueKey: "centrality",
+        visual: "size",
+      }) as EigenvectorCentralityResult
   );
 }

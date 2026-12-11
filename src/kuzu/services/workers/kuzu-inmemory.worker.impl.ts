@@ -6,8 +6,15 @@
 // @ts-ignore
 import kuzu from "kuzu-wasm/sync";
 
-import { snapshotGraphState } from "../../helpers/KuzuQueryExecutor";
+import { checkQueryWithConnection } from "../../helpers/check-query";
+import { capQueryRows, withTruncationNote } from "../../helpers/cap-query-rows";
+import {
+  snapshotForRefresh,
+  snapshotGraphState,
+} from "../../helpers/KuzuQueryExecutor";
 import { queryResultColorMapExtraction } from "../../helpers/KuzuQueryResultExtractor";
+
+import { createIdbfsSaveScheduler } from "./idbfs-save-scheduler";
 
 const PERSIST_DIR = "kuzu_inmemory";
 const DEFAULT_DB_FILE = "database.kuzu";
@@ -94,6 +101,8 @@ async function saveIDBFS(): Promise<void> {
   });
 }
 
+const idbfsSaves = createIdbfsSaveScheduler({ write: saveIDBFS });
+
 /**
  * Load virtual FS from IndexedDB
  */
@@ -139,7 +148,14 @@ function processQueryResult(result: any) {
       try {
         const fetched = result.getAllObjects();
         if (Array.isArray(fetched)) {
-          objects = fetched;
+          const capped = capQueryRows(fetched);
+          objects = capped.rows;
+          return {
+            success: true,
+            objects,
+            truncated: capped.truncated,
+            totalCount: capped.totalCount,
+          };
         }
       } catch (err) {
         console.warn("[Worker] getAllObjects failed; treating as empty:", err);
@@ -224,7 +240,7 @@ self.onmessage = async (e: MessageEvent<WorkerMessage>) => {
           initialized = true;
 
           if (persistentEnabled && autoSaveEnabled) {
-            await saveIDBFS();
+            idbfsSaves.schedule();
           }
           console.log("[Worker] Kuzu async initialized");
         }
@@ -260,6 +276,8 @@ self.onmessage = async (e: MessageEvent<WorkerMessage>) => {
         const successQueries: any[] = [];
         const failedQueries: any[] = [];
         let allSuccess = true;
+        let truncated = false;
+        let truncatedTotal = 0;
         let colorMap = {};
         let resultType = "graph";
 
@@ -267,6 +285,13 @@ self.onmessage = async (e: MessageEvent<WorkerMessage>) => {
           const queryResult = processQueryResult(currentResult);
           if (queryResult.success) {
             successQueries.push(queryResult);
+            if (queryResult.truncated) {
+              truncated = true;
+              truncatedTotal = Math.max(
+                truncatedTotal,
+                queryResult.totalCount ?? 0
+              );
+            }
           } else {
             allSuccess = false;
             failedQueries.push(queryResult);
@@ -288,7 +313,7 @@ self.onmessage = async (e: MessageEvent<WorkerMessage>) => {
           currentResult.close();
         }
 
-        const graphState = snapshotGraphState(connection);
+        const graphState = snapshotForRefresh(connection, data.graphRefresh);
         const errorMessages = failedQueries
           .map((queryResult) => queryResult?.message)
           .filter((msg): msg is string => Boolean(msg && msg.trim()));
@@ -297,7 +322,7 @@ self.onmessage = async (e: MessageEvent<WorkerMessage>) => {
           : "Some queries failed. Check results for details.";
 
         if (persistentEnabled && autoSaveEnabled) {
-          await saveIDBFS();
+          idbfsSaves.schedule();
         }
 
         self.postMessage({
@@ -305,6 +330,11 @@ self.onmessage = async (e: MessageEvent<WorkerMessage>) => {
           type,
           data: {
             success: allSuccess,
+            message: withTruncationNote(
+              allSuccess ? "All queries succeeded" : failureMessage,
+              truncated,
+              truncatedTotal
+            ),
             successQueries,
             failedQueries,
             nodes: graphState.nodes,
@@ -326,6 +356,17 @@ self.onmessage = async (e: MessageEvent<WorkerMessage>) => {
           id,
           type,
           data: snapshotGraphState(connection),
+        });
+        break;
+
+      case "checkQuery":
+        if (!connection) {
+          throw new Error("Database not connected");
+        }
+        self.postMessage({
+          id,
+          type,
+          data: checkQueryWithConnection(connection, data.query),
         });
         break;
 
@@ -354,7 +395,7 @@ self.onmessage = async (e: MessageEvent<WorkerMessage>) => {
         kuzu.getFS().writeFile(targetPath, data.content ?? "");
 
         if (persistentEnabled && autoSaveEnabled) {
-          await saveIDBFS();
+          idbfsSaves.schedule();
         }
         self.postMessage({
           id,
@@ -375,7 +416,7 @@ self.onmessage = async (e: MessageEvent<WorkerMessage>) => {
         }
 
         if (persistentEnabled && autoSaveEnabled) {
-          await saveIDBFS();
+          idbfsSaves.schedule();
         }
         self.postMessage({
           id,
@@ -386,7 +427,7 @@ self.onmessage = async (e: MessageEvent<WorkerMessage>) => {
 
       case "saveDatabase":
         if (persistentEnabled) {
-          await saveIDBFS();
+          await idbfsSaves.flush();
         }
         self.postMessage({
           id,
@@ -426,7 +467,7 @@ self.onmessage = async (e: MessageEvent<WorkerMessage>) => {
           tempDb.close();
 
           if (autoSaveEnabled) {
-            await saveIDBFS();
+            await idbfsSaves.flush();
           }
         } else {
           // For in-memory mode, create a new database instance
@@ -482,7 +523,7 @@ self.onmessage = async (e: MessageEvent<WorkerMessage>) => {
           connection = new kuzu.Connection(db);
 
           if (autoSaveEnabled) {
-            await saveIDBFS();
+            await idbfsSaves.flush();
           }
         } else {
           // For in-memory mode, switch to existing database
@@ -515,6 +556,7 @@ self.onmessage = async (e: MessageEvent<WorkerMessage>) => {
         break;
 
       case "disconnectFromDatabase":
+        if (persistentEnabled) await idbfsSaves.flush();
         if (persistentEnabled) {
           if (db) {
             db.close();
@@ -601,7 +643,7 @@ self.onmessage = async (e: MessageEvent<WorkerMessage>) => {
           removeDir(deletePath);
 
           if (autoSaveEnabled) {
-            await saveIDBFS();
+            await idbfsSaves.flush();
           }
         } else {
           // For in-memory mode, remove from map
@@ -676,7 +718,7 @@ self.onmessage = async (e: MessageEvent<WorkerMessage>) => {
           kuzu.getFS().rename(normalizePath(oldPath), normalizePath(newPath));
 
           if (autoSaveEnabled) {
-            await saveIDBFS();
+            await idbfsSaves.flush();
           }
         } else {
           // For in-memory mode, rename in map
@@ -716,7 +758,7 @@ self.onmessage = async (e: MessageEvent<WorkerMessage>) => {
       case "cleanup":
         console.log("[Worker] Cleaning up...");
         if (persistentEnabled && initialized) {
-          await saveIDBFS();
+          await idbfsSaves.flush();
         }
 
         // Close current connection

@@ -61,15 +61,19 @@ const CreateEdge = observer(
       return nodesMap.get(id);
     }, [nodesMap, values[createEdgeInput.key].value]);
 
+    // On an undirected graph a relationship table connects its two node
+    // tables either way round, so `Student ↔ Tutor` also serves an edge
+    // started from a Tutor.
     const sourceTargetSchemas = useMemo(() => {
-      return (
-        edgeTables.filter(
-          (et) =>
-            et.sourceTableName === source.tableName &&
-            et.targetTableName === target?.tableName
-        ) ?? []
+      return edgeTables.filter(
+        (et) =>
+          (et.sourceTableName === source.tableName &&
+            et.targetTableName === target?.tableName) ||
+          (!directed &&
+            et.sourceTableName === target?.tableName &&
+            et.targetTableName === source.tableName)
       );
-    }, [edgeTables, source.tableName, target?.tableName]);
+    }, [edgeTables, source.tableName, target?.tableName, directed]);
 
     const onEdgeSelected = () => {
       setStatus((prev) => ({ ...prev, edgeSelected: true }));

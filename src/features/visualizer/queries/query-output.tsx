@@ -1,10 +1,10 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { observer } from "mobx-react-lite";
+import { ArrowDown, ArrowUp } from "lucide-react";
 import { useDynamicRowHeight, type RowComponentProps } from "react-window";
 
 import type { ExecuteQueryResult, GraphNode } from "../types";
 import { AlgorithmOutputShell } from "../algorithms/components/algorithm-output-shell";
-import { AlgorithmStat } from "../algorithms/components/algorithm-stat-grid";
 import { ClickableNodeLabel } from "../algorithms/components/clickable-node-label";
 import { ResultsSearchInput } from "../algorithms/components/results-search-input";
 import { VirtualizedListPanel } from "../algorithms/components/virtualized-list-panel";
@@ -16,9 +16,20 @@ import {
   stringifyQueryCell,
   stringifyQueryValue,
   type ClassifiedCell,
+  type NodesQueryCell,
   type ParsedQueryRow,
   type ParsedQueryRows,
 } from "./parse-query-rows";
+import {
+  COLUMN_TRACK,
+  columnKind,
+  numberRange,
+  numericValue,
+  singleValue,
+  sortRows,
+  type ColumnKind,
+  type SortState,
+} from "./query-table";
 
 import { Button } from "~/components/ui/button";
 import { cn } from "~/lib/utils";
@@ -28,6 +39,9 @@ import type {
 } from "~/kuzu/helpers/KuzuQueryResultExtractor.types";
 
 type ResultViewMode = "table" | "json";
+
+/** Nodes of a path or list cell shown before "+N more". */
+const MAX_CELL_NODES = 8;
 
 function stringifySafe(v: unknown) {
   return JSON.stringify(
@@ -54,114 +68,104 @@ export default observer(function QueryOutput({
     [successQueries]
   );
 
-  const resultRows = parsedResults.reduce(
-    (sum, parsed) => sum + parsed.rows.length,
-    0
+  // Statements run in order; the last one is usually the one that matters.
+  const [selected, setSelected] = useState<number | null>(null);
+  const active = Math.min(
+    selected ?? parsedResults.length - 1,
+    parsedResults.length - 1
   );
-  const uniqueNodeCount = useMemo(() => {
-    const ids = new Set<string>();
-    for (const parsed of parsedResults) {
-      for (const row of parsed.rows) {
-        for (const cell of Object.values(row) as ClassifiedCell[]) {
-          if (cell.kind === "node") ids.add(cell.kuzuId);
-        }
-      }
-    }
-    return ids.size;
-  }, [parsedResults]);
-  const uniqueEdgeCount = useMemo(() => {
-    const keys = new Set<string>();
-    for (const parsed of parsedResults) {
-      for (const row of parsed.rows) {
-        for (const cell of Object.values(row) as ClassifiedCell[]) {
-          if (cell.kind === "edge") {
-            keys.add(`${cell.sourceId}-${cell.targetId}`);
-          }
-        }
-      }
-    }
-    return keys.size;
-  }, [parsedResults]);
+  const parsed = parsedResults[active];
+  const failedCount = failedQueries?.length ?? 0;
 
-  const failedQueryRowHeight = useDynamicRowHeight({
-    defaultRowHeight: 48,
-  });
+  const summary = parsed
+    ? [
+        plural(parsed.rows.length, "row"),
+        plural(parsed.uniqueNodeCount, "node"),
+        plural(parsed.uniqueEdgeCount, "edge"),
+      ].join(" · ")
+    : "";
 
   return (
     <AlgorithmOutputShell
       header={
-        <>
+        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
           <p
-            className={`font-medium text-sm ${
+            className={cn(
+              "font-medium text-sm",
               success ? "text-positive" : "text-critical"
-            }`}
+            )}
           >
             {success ? "✓" : "✗"} {message}
           </p>
-          <div className="grid gap-x-6 gap-y-1.5 sm:grid-cols-2">
-            <AlgorithmStat label="Result rows" value={resultRows} />
-            <AlgorithmStat label="Result nodes" value={uniqueNodeCount} />
-            <AlgorithmStat label="Result edges" value={uniqueEdgeCount} />
-            <AlgorithmStat
-              label="Graph nodes"
-              value={data.nodes?.length || 0}
-            />
-            <AlgorithmStat
-              label="Graph edges"
-              value={data.edges?.length || 0}
-            />
-            <AlgorithmStat
-              label="Node schemas"
-              value={data.nodeTables?.length || 0}
-            />
-            <AlgorithmStat
-              label="Edge schemas"
-              value={data.edgeTables?.length || 0}
-            />
-          </div>
-        </>
+          {summary && (
+            <p className="text-sm text-typography-secondary">{summary}</p>
+          )}
+        </div>
       }
       body={
-        <div className="flex min-h-0 flex-1 flex-col gap-3 pt-3">
-          {failedQueries && failedQueries.length > 0 && (
-            <div className="flex min-h-0 flex-1 flex-col gap-3">
+        <div className="flex min-h-0 flex-1 flex-col gap-3 pt-1">
+          {failedCount > 0 && (
+            <div className="flex max-h-48 shrink-0 flex-col gap-2">
               <h3 className="shrink-0 font-semibold text-critical">
-                Failed Queries ({failedQueries.length})
+                Failed {failedCount === 1 ? "statement" : "statements"} (
+                {failedCount})
               </h3>
               <VirtualizedListPanel
                 rowComponent={FailedQueryRowComponent}
-                rowCount={failedQueries.length}
-                rowHeight={failedQueryRowHeight}
-                rowProps={{ failedQueries }}
+                rowCount={failedCount}
+                rowHeight={64}
+                rowProps={{ failedQueries: failedQueries ?? [] }}
+                containerClassName="border-0"
               />
             </div>
           )}
 
-          {successQueries && successQueries.length > 0 && (
-            <div className="flex min-h-0 flex-1 flex-col gap-4">
-              {successQueries.length > 1 && (
-                <h3 className="shrink-0 font-semibold text-positive">
-                  Success Queries ({successQueries.length})
-                </h3>
-              )}
+          {successQueries && successQueries.length > 1 && (
+            <div
+              role="tablist"
+              aria-label="Statement results"
+              className="flex shrink-0 flex-wrap gap-1"
+            >
               {successQueries.map(
                 (query: SuccessQueryResult, index: number) => (
-                  <SuccessResultPanel
+                  <Button
                     key={index}
-                    index={index}
-                    query={query}
-                    parsed={parsedResults[index]}
-                    nodesMap={nodesMap}
-                  />
+                    role="tab"
+                    aria-selected={index === active}
+                    size="sm"
+                    variant="ghost"
+                    className={cn(
+                      "h-8",
+                      index === active && "bg-primary-low text-primary"
+                    )}
+                    onClick={() => setSelected(index)}
+                  >
+                    Result {index + 1}
+                    <span className="text-typography-secondary">
+                      {query.objects.length}
+                    </span>
+                  </Button>
                 )
               )}
             </div>
+          )}
+
+          {successQueries && parsed && (
+            <SuccessResultPanel
+              key={active}
+              query={successQueries[active]}
+              parsed={parsed}
+              nodesMap={nodesMap}
+            />
           )}
         </div>
       }
     />
   );
 });
+
+const plural = (count: number, noun: string) =>
+  `${count.toLocaleString()} ${noun}${count === 1 ? "" : "s"}`;
 
 function FailedQueryRowComponent({
   index,
@@ -181,23 +185,16 @@ function FailedQueryRowComponent({
 }
 
 function SuccessResultPanel({
-  index,
   query,
   parsed,
   nodesMap,
 }: {
-  index: number;
   query: SuccessQueryResult;
-  parsed: ReturnType<typeof parseQueryRows>;
+  parsed: ParsedQueryRows;
   nodesMap: Map<string, GraphNode>;
 }) {
   const [viewMode, setViewMode] = useState<ResultViewMode>("table");
   const [search, setSearch] = useState("");
-
-  useEffect(() => {
-    setViewMode("table");
-    setSearch("");
-  }, [query.objects]);
 
   const filteredRows = useMemo(() => {
     const queryText = search.trim().toLowerCase();
@@ -209,46 +206,36 @@ function SuccessResultPanel({
     );
   }, [parsed.columns, parsed.rows, search]);
 
-  const rowCountLabel = `${query.objects.length} ${
-    query.objects.length === 1 ? "row" : "rows"
-  }`;
+  const single = singleValue(parsed.columns, parsed.rows);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2">
-      <div className="flex shrink-0 flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <h3 className="font-semibold">
-            Result {index + 1}: {rowCountLabel}
-          </h3>
-          <div className="flex gap-1">
+      <div className="flex shrink-0 flex-wrap items-center gap-2">
+        <div className="flex gap-1">
+          {(["table", "json"] as const).map((mode) => (
             <Button
+              key={mode}
               type="button"
               size="sm"
-              variant={viewMode === "table" ? "default" : "ghost"}
-              className={cn("h-8")}
-              onClick={() => setViewMode("table")}
+              variant="ghost"
+              className={cn(
+                "h-8",
+                viewMode === mode && "bg-primary-low text-primary"
+              )}
+              onClick={() => setViewMode(mode)}
             >
-              Table
+              {mode === "table" ? "Table" : "Raw JSON"}
             </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant={viewMode === "json" ? "default" : "ghost"}
-              className={cn("h-8")}
-              onClick={() => setViewMode("json")}
-            >
-              Raw JSON
-            </Button>
-          </div>
+          ))}
         </div>
-        {viewMode === "table" && query.objects.length > 0 && (
+        {viewMode === "table" && !single && parsed.rows.length > 1 && (
           <ResultsSearchInput
             value={search}
             onChange={setSearch}
             placeholder="Search results..."
             resultCount={filteredRows.length}
             totalCount={parsed.rows.length}
-            className="sm:max-w-64 sm:flex-none"
+            className="ml-auto w-full sm:w-64"
           />
         )}
       </div>
@@ -258,7 +245,18 @@ function SuccessResultPanel({
           <JsonViewer objects={query.objects} />
         </div>
       ) : query.objects.length === 0 ? (
-        <p className="text-sm text-typography-secondary">No rows.</p>
+        <p className="text-sm text-typography-secondary">
+          The query matched nothing, so there are no rows.
+        </p>
+      ) : single ? (
+        <div className="inline-flex flex-col self-start rounded-md border border-border px-5 py-3">
+          <span className="text-sm text-typography-secondary">
+            {single.column}
+          </span>
+          <span className="text-4xl font-semibold tabular-nums text-typography-primary">
+            {formatScalar(single.cell)}
+          </span>
+        </div>
       ) : filteredRows.length === 0 ? (
         <p className="text-sm text-typography-secondary">
           No rows match your search.
@@ -266,6 +264,7 @@ function SuccessResultPanel({
       ) : (
         <QueryResultTable
           columns={parsed.columns}
+          allRows={parsed.rows}
           rows={filteredRows}
           nodesMap={nodesMap}
         />
@@ -274,26 +273,90 @@ function SuccessResultPanel({
   );
 }
 
+function formatScalar(cell: ClassifiedCell): string {
+  const number = numericValue(cell);
+  if (number !== null) {
+    return Number.isInteger(number)
+      ? number.toLocaleString()
+      : number.toLocaleString(undefined, { maximumFractionDigits: 4 });
+  }
+  const text = cell.kind === "scalar" ? stringifyQueryValue(cell.value) : "";
+  return text === "" ? "—" : text;
+}
+
+type ColumnInfo = {
+  name: string;
+  kind: ColumnKind;
+  range: [number, number] | null;
+};
+
 function QueryResultTable({
   columns,
+  allRows,
   rows,
   nodesMap,
 }: {
   columns: string[];
+  /** Every row, so column kinds and bar scales ignore the search filter. */
+  allRows: ParsedQueryRow[];
   rows: ParsedQueryRow[];
   nodesMap: Map<string, GraphNode>;
 }) {
+  const [sort, setSort] = useState<SortState>(null);
+
+  const info: ColumnInfo[] = useMemo(
+    () =>
+      columns.map((name) => {
+        const kind = columnKind(name, allRows);
+        return {
+          name,
+          kind,
+          range: kind === "number" ? numberRange(name, allRows) : null,
+        };
+      }),
+    [columns, allRows]
+  );
+
+  const sorted = useMemo(() => {
+    if (!sort) return rows;
+    const kind = info.find((c) => c.name === sort.column)?.kind;
+    const nameOf = (id: string) => {
+      const node = nodesMap.get(id);
+      return node ? nodeDisplayLabel(node) : id;
+    };
+    return sortRows(rows, sort, kind, nameOf);
+  }, [rows, sort, info, nodesMap]);
+
   const rowHeight = useDynamicRowHeight({
-    defaultRowHeight: 48,
+    defaultRowHeight: 44,
+    key: `${sort?.column}-${sort?.direction}-${rows.length}`,
   });
-  const gridTemplateColumns = `repeat(${Math.max(columns.length, 1)}, minmax(10rem, 1fr))`;
+  const gridTemplateColumns = info.map((c) => COLUMN_TRACK[c.kind]).join(" ");
+
+  const toggleSort = (column: string) =>
+    setSort((prev) => {
+      if (prev?.column !== column) {
+        // Numbers usually read best largest first.
+        const kind = info.find((c) => c.name === column)?.kind;
+        return { column, direction: kind === "number" ? "desc" : "asc" };
+      }
+      if (prev.direction === "desc") return { column, direction: "asc" };
+      return null;
+    });
 
   return (
     <VirtualizedListPanel
       rowComponent={QueryResultRowComponent}
-      rowCount={rows.length + 1}
+      rowCount={sorted.length + 1}
       rowHeight={rowHeight}
-      rowProps={{ columns, rows, nodesMap, gridTemplateColumns }}
+      rowProps={{
+        info,
+        rows: sorted as ParsedQueryRow[],
+        nodesMap,
+        gridTemplateColumns,
+        sort,
+        toggleSort,
+      }}
     />
   );
 }
@@ -301,39 +364,66 @@ function QueryResultTable({
 function QueryResultRowComponent({
   index,
   style,
-  columns,
+  info,
   rows,
   nodesMap,
   gridTemplateColumns,
+  sort,
+  toggleSort,
 }: RowComponentProps<{
-  columns: string[];
+  info: ColumnInfo[];
   rows: ParsedQueryRow[];
   nodesMap: Map<string, GraphNode>;
   gridTemplateColumns: string;
+  sort: SortState;
+  toggleSort: (column: string) => void;
 }>) {
   const gridStyle = { ...style, display: "grid", gridTemplateColumns };
 
   if (index === 0) {
     return (
       <div className="bg-tabdock" style={gridStyle}>
-        {columns.map((column) => (
-          <span
-            key={column}
-            className="font-semibold text-sm px-3 py-1.5 truncate"
-          >
-            {column}
-          </span>
-        ))}
+        {info.map((column) => {
+          const active = sort?.column === column.name;
+          const Arrow = sort?.direction === "asc" ? ArrowUp : ArrowDown;
+          return (
+            <button
+              key={column.name}
+              type="button"
+              onClick={() => toggleSort(column.name)}
+              title={`Sort by ${column.name}`}
+              aria-sort={
+                active
+                  ? sort?.direction === "asc"
+                    ? "ascending"
+                    : "descending"
+                  : undefined
+              }
+              className={cn(
+                "flex min-w-0 cursor-pointer items-center gap-1 px-3 py-1.5 text-sm font-semibold hover:text-primary",
+                column.kind === "number" && "justify-end",
+                active && "text-primary"
+              )}
+            >
+              <span className="truncate">{column.name}</span>
+              {active && <Arrow className="size-3.5 shrink-0" />}
+            </button>
+          );
+        })}
       </div>
     );
   }
 
   const row = rows[index - 1];
   return (
-    <div className="not-odd:bg-neutral-low/50" style={gridStyle}>
-      {columns.map((column) => (
-        <div key={column} className="min-w-0 px-3 py-1.5">
-          <QueryCellView cell={row[column]} nodesMap={nodesMap} />
+    <div className="text-base not-odd:bg-neutral-low/50" style={gridStyle}>
+      {info.map((column) => (
+        <div key={column.name} className="flex min-w-0 items-center px-3 py-2">
+          <QueryCellView
+            cell={row[column.name]}
+            column={column}
+            nodesMap={nodesMap}
+          />
         </div>
       ))}
     </div>
@@ -342,9 +432,11 @@ function QueryResultRowComponent({
 
 function QueryCellView({
   cell,
+  column,
   nodesMap,
 }: {
   cell: ClassifiedCell;
+  column: ColumnInfo;
   nodesMap: Map<string, GraphNode>;
 }) {
   switch (cell.kind) {
@@ -358,7 +450,7 @@ function QueryCellView({
       );
     case "edge":
       return (
-        <div className="flex min-w-0 items-center gap-1">
+        <div className="flex min-w-0 items-center gap-1.5">
           <ResolvedNodeLabel
             kuzuId={cell.sourceId}
             nodesMap={nodesMap}
@@ -372,7 +464,13 @@ function QueryCellView({
           />
         </div>
       );
+    case "nodes":
+      return <NodesCellView cell={cell} nodesMap={nodesMap} />;
     case "scalar": {
+      const number = numericValue(cell);
+      if (number !== null && column.kind === "number") {
+        return <NumberCell value={number} range={column.range} />;
+      }
       const text = stringifyQueryValue(cell.value);
       return (
         <span className="block truncate" title={text || undefined}>
@@ -383,12 +481,83 @@ function QueryCellView({
     case "json": {
       const text = stringifyQueryValue(cell.value);
       return (
-        <span className="block truncate font-mono text-xs" title={text}>
+        <span className="block truncate font-mono text-sm" title={text}>
           {text}
         </span>
       );
     }
   }
+}
+
+/** Right-aligned number with a bar scaled to the column's range. */
+function NumberCell({
+  value,
+  range,
+}: {
+  value: number;
+  range: [number, number] | null;
+}) {
+  const text = Number.isInteger(value)
+    ? value.toLocaleString()
+    : value.toLocaleString(undefined, { maximumFractionDigits: 4 });
+  if (!range) {
+    return <span className="ml-auto tabular-nums">{text}</span>;
+  }
+  // Bars start at zero when the column is all positive, else at its minimum.
+  const low = Math.min(0, range[0]);
+  const share = (value - low) / (range[1] - low);
+  return (
+    <div className="flex w-full min-w-0 items-center gap-2">
+      <span className="h-2 min-w-0 flex-1 overflow-hidden rounded-full bg-neutral-low">
+        <span
+          className="block h-full rounded-full bg-primary/70"
+          style={{ width: `${Math.max(2, share * 100)}%` }}
+        />
+      </span>
+      <span className="shrink-0 text-right tabular-nums">{text}</span>
+    </div>
+  );
+}
+
+/** A path as a chain of chips, or a node list separated by dots. */
+function NodesCellView({
+  cell,
+  nodesMap,
+}: {
+  cell: NodesQueryCell;
+  nodesMap: Map<string, GraphNode>;
+}) {
+  const shown = cell.nodes.slice(0, MAX_CELL_NODES);
+  const hidden = cell.nodes.length - shown.length;
+  return (
+    <div className="flex min-w-0 flex-wrap items-center gap-1">
+      {shown.map((node, i) => (
+        <span key={`${i}-${node.kuzuId}`} className="flex items-center gap-1">
+          {i > 0 && (
+            <span className="text-typography-tertiary">
+              {cell.path ? "→" : "·"}
+            </span>
+          )}
+          <ResolvedNodeLabel
+            kuzuId={node.kuzuId}
+            fallbackLabel={node.label}
+            nodesMap={nodesMap}
+            variant="chip"
+          />
+        </span>
+      ))}
+      {hidden > 0 && (
+        <span className="text-sm text-typography-secondary">
+          +{hidden} more
+        </span>
+      )}
+      {cell.path && (
+        <span className="ml-1 text-sm text-typography-tertiary">
+          {cell.nodes.length - 1} hops
+        </span>
+      )}
+    </div>
+  );
 }
 
 function ResolvedNodeLabel({
@@ -408,10 +577,7 @@ function ResolvedNodeLabel({
       <ClickableNodeLabel
         label={nodeDisplayLabel(node)}
         variant={variant}
-        className={cn(
-          "block max-w-full",
-          variant === "chip" && "px-1.5 py-0.5 text-xs"
-        )}
+        className={cn("block max-w-full", variant === "chip" && "px-2 py-0.5")}
       />
     );
   }

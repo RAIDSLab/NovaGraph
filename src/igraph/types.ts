@@ -14,6 +14,15 @@ export type KuzuToIgraphParseResult = {
   KuzuToIgraphMap: Map<string, number>; // Map Kuzu ID to Igraph ID
   IgraphToKuzuMap: Map<number, string>; // Map back Igraph ID to Kuzu ID
   nodesMap: Map<string, GraphNode>; // Map back kuzu id to nodes
+  /** igraph vertex → index in the Store node array (Cosmograph index). */
+  cosmographIndex?: Int32Array;
+  /** Display labels in igraph order. */
+  labels?: string[];
+  /**
+   * Nodes in the store, when this parse covers only part of them (the
+   * tables a generated algorithm runs on); absent when it covers all.
+   */
+  storeNodeCount?: number;
 };
 
 type NodeId = string;
@@ -31,6 +40,13 @@ export type SizeMap = {
 export type BaseGraphAlgorithmResult = {
   colorMap: ColorMap;
   sizeMap?: SizeMap;
+  /**
+   * Dense node encoding, length = Store `nodes.length`, index = Cosmograph index.
+   * Query, layer-slice, and sparse path results keep using `colorMap`.
+   */
+  nodeColor?: Float32Array;
+  /** Dense SIZE_SCALAR encoding. Same index space as `nodeColor`. */
+  nodeSize?: Float32Array;
   mode: number;
 };
 

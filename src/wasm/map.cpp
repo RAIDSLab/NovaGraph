@@ -2,9 +2,13 @@
 
 void frequenciesToColorMap(std::unordered_map<int, int> fm, val &colorMap)
 {
+    if (fm.empty())
+        return;
     auto max_it = std::max_element(fm.begin(), fm.end(), [](const std::pair<int, int> &p1, const std::pair<int, int> &p2)
                                    { return p1.second < p2.second; });
     int max_freq = max_it->second;
+    if (max_freq <= 0)
+        max_freq = 1;
 
     // Scale frequencies and add them to colorMap
     for (auto &pair : fm)
@@ -28,7 +32,7 @@ void doublesToColorMap(std::unordered_map<int, double> dm, val &colorMap)
     {
         int node = pair.first;
         double value = pair.second;
-        double scaled = value / max;
+        double scaled = max > 0 ? value / max : 0.0;
         colorMap.set(node, scaled);
     }
 }

@@ -10,8 +10,17 @@ export default defineConfig({
   worker: {
     format: "es",
   },
+  build: {
+    // The AssemblyScript compiler (custom algorithms) uses top-level await.
+    // Every browser that runs the app already supports it: the app needs
+    // module workers and cross-origin isolation, which came later.
+    target: ["es2022", "chrome89", "edge89", "firefox89", "safari15"],
+  },
   optimizeDeps: {
     exclude: ["kuzu-wasm"],
+    // The dev server pre-bundles dependencies separately from the build;
+    // it needs the same target for the compiler's top-level await.
+    esbuildOptions: { target: "es2022" },
   },
   server: {
     headers: {

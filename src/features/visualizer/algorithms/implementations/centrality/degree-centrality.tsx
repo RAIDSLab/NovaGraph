@@ -3,15 +3,22 @@ import { useMemo } from "react";
 import { ClickableNodeLabel } from "../../components/clickable-node-label";
 import { NodeScoreResultsPanel } from "../../components/node-score-results-panel";
 import { WhatThisMeansSection } from "../../components/what-this-means-section";
-
 import { createGraphAlgorithm, type GraphAlgorithmResult } from "../types";
 
 import type { DegreeCentralityOutputData } from "~/igraph/algorithms/Centrality/IgraphDegreeCentrality";
 
 export const degreeCentrality =
   createGraphAlgorithm<DegreeCentralityOutputData>({
+    id: "degree-centrality",
     title: "Degree Centrality",
-    description: "Measures the number of edges connected to a node.",
+    description:
+      "Measures the number of edges connected to each node, counting every relationship table and both directions.",
+    ai: {
+      questions: [
+        "Who is the best-connected node?",
+        "Rank nodes by their number of edges",
+      ],
+    },
     inputs: [],
     wasmFunction: async (igraphController, _) => {
       return await igraphController.degreeCentrality();
@@ -47,28 +54,28 @@ function DegreeCentrality(
         </p>
 
         {top && (
-          <div className="flex flex-col gap-1.5 text-sm">
-            <div className="flex items-start justify-between gap-4">
+          <div className="flex flex-wrap gap-x-6 gap-y-1 text-sm">
+            <div className="flex min-w-0 items-baseline gap-1.5">
               <span className="text-typography-secondary">
                 Most Central Node:
               </span>
               <ClickableNodeLabel
                 label={top.node}
-                className="min-w-0 text-right font-medium break-words whitespace-normal"
+                className="min-w-0 font-medium break-words whitespace-normal"
               />
             </div>
-            <div className="flex items-start justify-between gap-4">
+            <div className="flex min-w-0 items-baseline gap-1.5">
               <span className="text-typography-secondary">
                 Max Centrality Score:
               </span>
-              <span className="min-w-0 text-right font-medium text-typography-primary break-words">
+              <span className="min-w-0 font-medium text-typography-primary break-words">
                 {top.score.toFixed(2)}
               </span>
             </div>
-            <div className="flex items-start justify-between gap-4">
+            <div className="flex min-w-0 items-baseline gap-1.5">
               <span className="text-typography-secondary">Nodes Analyzed:</span>
-              <span className="min-w-0 text-right font-medium text-typography-primary break-words">
-                {items.length}
+              <span className="min-w-0 font-medium text-typography-primary break-words">
+                {props.data.totalCount ?? items.length}
               </span>
             </div>
           </div>
@@ -79,6 +86,7 @@ function DegreeCentrality(
         items={items}
         title="Centralities"
         scoreHeader="Centrality"
+        totalCount={props.data.totalCount}
       />
 
       <WhatThisMeansSection>
@@ -90,9 +98,9 @@ function DegreeCentrality(
           </li>
           <li>
             Higher values indicate nodes with many neighbors (potential hubs).
-            In directed graphs, degree may be split into{" "}
-            <span className="font-medium">in-/out-degree</span> depending on
-            settings.
+            In directed graphs this is the{" "}
+            <span className="font-medium">total degree</span> (in-degree +
+            out-degree); self-loops are not counted.
           </li>
           {top && (
             <li>

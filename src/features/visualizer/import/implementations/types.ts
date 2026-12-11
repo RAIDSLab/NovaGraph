@@ -41,5 +41,16 @@ export interface ImportOption {
   note?: string;
   inputs: InputType[];
   validator?: ImportValidator;
+  /**
+   * Values to set on other inputs after one changes, such as the direction
+   * switch after a file that declares its direction is chosen. The user can
+   * still change those inputs afterwards.
+   */
+  onInputChange?: (
+    key: string,
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    result: InputChangeResult<any>
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  ) => Promise<Record<string, InputChangeResult<any>> | undefined>;
   handler: ImportHandler;
 }

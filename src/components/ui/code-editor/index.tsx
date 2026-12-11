@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
+import { javascript } from "@codemirror/lang-javascript";
 import { Compartment, EditorState, Prec } from "@codemirror/state";
 import { EditorView, keymap, placeholder } from "@codemirror/view";
 
@@ -24,6 +25,10 @@ const EMPTY_GRAPH: QueryAssistGraph = {
   edgeTables: [],
   nodes: [],
 };
+
+const ALGORITHM_PLACEHOLDER = `function run(): void {
+  // Write your AssemblyScript algorithm here
+}`;
 
 const editorTheme = EditorView.theme({
   "&": {
@@ -58,12 +63,16 @@ export default function CodeEditor({
   setCode,
   className,
   graph = EMPTY_GRAPH,
+  language = "cypher",
 }: {
   code: string;
   setCode: (s: string) => void;
   className?: string;
   graph?: QueryAssistGraph;
+  /** Cypher gets query assist; AssemblyScript gets TypeScript highlighting. */
+  language?: "cypher" | "assemblyscript";
 }) {
+  const isCypher = language === "cypher";
   const wrapperRef = useRef<HTMLDivElement>(null);
   const hostRef = useRef<HTMLDivElement>(null);
   const lineNumbersRef = useRef<HTMLDivElement>(null);
@@ -79,6 +88,8 @@ export default function CodeEditor({
     items: [],
   });
   const insertCompletionRef = useRef<(index: number) => void>(() => undefined);
+  // Language is fixed per mounted editor (Cypher tab vs Code tab).
+  const languageRef = useRef(language);
 
   const [cursor, setCursor] = useState(0);
   const [selectedIndex, setSelectedIndex] = useState(0);
@@ -89,17 +100,31 @@ export default function CodeEditor({
     () => Math.max(code.split(/\r?\n/).length, 1),
     [code]
   );
+  // Heights of each logical line, so the gutter stays aligned when a long
+  // line wraps onto several visual rows.
+  const [lineHeights, setLineHeights] = useState<number[]>([]);
   const isEmpty = code.trim() === "";
-  const chips = useMemo(() => starterChips(graph), [graph]);
-  const placeholderText = useMemo(() => placeholderQuery(graph), [graph]);
+  const chips = useMemo(
+    () => (isCypher ? starterChips(graph) : []),
+    [graph, isCypher]
+  );
+  const placeholderText = useMemo(
+    () => (isCypher ? placeholderQuery(graph) : ALGORITHM_PLACEHOLDER),
+    [graph, isCypher]
+  );
 
   const completions = useMemo(
-    () => completionsAtCursor(code, cursor, graph),
-    [code, cursor, graph]
+    () =>
+      isCypher
+        ? completionsAtCursor(code, cursor, graph)
+        : { from: 0, to: 0, items: [] as CompletionItem[] },
+    [code, cursor, graph, isCypher]
   );
   const visibleItems = completions.items.slice(0, 8);
   const completionsOpen =
-    !dismissed && shouldOpenCompletions(code, cursor, completions.items);
+    isCypher &&
+    !dismissed &&
+    shouldOpenCompletions(code, cursor, completions.items);
 
   setCodeRef.current = setCode;
   completionsOpenRef.current = completionsOpen;
@@ -125,15 +150,14 @@ export default function CodeEditor({
     const host = hostRef.current;
     if (!host) return;
 
-    const view = new EditorView({
-      parent: host,
-      state: EditorState.create({
-        doc: code,
-        extensions: [
-          history(),
-          keymap.of(historyKeymap),
-          keymap.of(defaultKeymap),
-          Prec.highest(
+    const languageExtensions =
+      languageRef.current === "assemblyscript"
+        ? [javascript({ typescript: true })]
+        : [...cypherLanguageSupport];
+
+    const completionKeymap =
+      languageRef.current === "cypher"
+        ? Prec.highest(
             keymap.of([
               {
                 key: "Tab",
@@ -202,10 +226,22 @@ export default function CodeEditor({
                 },
               },
             ])
-          ),
+          )
+        : [];
+
+    const view = new EditorView({
+      parent: host,
+      state: EditorState.create({
+        doc: code,
+        extensions: [
+          history(),
+          keymap.of(historyKeymap),
+          keymap.of(defaultKeymap),
+          completionKeymap,
           placeholderCompartment.of(placeholder(placeholderText)),
-          ...cypherLanguageSupport,
+          ...languageExtensions,
           editorTheme,
+          EditorView.lineWrapping,
           EditorView.contentAttributes.of({ spellcheck: "false" }),
           EditorView.updateListener.of((update) => {
             if (update.docChanged) {
@@ -213,6 +249,19 @@ export default function CodeEditor({
             }
             if (update.docChanged || update.selectionSet) {
               setCursor(update.state.selection.main.head);
+            }
+            if (update.docChanged || update.geometryChanged) {
+              const { doc } = update.state;
+              const heights: number[] = [];
+              for (let n = 1; n <= doc.lines; n++) {
+                heights.push(update.view.lineBlockAt(doc.line(n).from).height);
+              }
+              setLineHeights((prev) =>
+                prev.length === heights.length &&
+                prev.every((h, i) => h === heights[i])
+                  ? prev
+                  : heights
+              );
             }
             if (update.docChanged && lineNumbersRef.current) {
               lineNumbersRef.current.scrollTop =
@@ -293,7 +342,11 @@ export default function CodeEditor({
         )}
       >
         {Array.from({ length: lineCount }, (_, i) => (
-          <div key={i} className="text-right">
+          <div
+            key={i}
+            className="text-right"
+            style={lineHeights[i] ? { height: lineHeights[i] } : undefined}
+          >
             {i + 1}
           </div>
         ))}

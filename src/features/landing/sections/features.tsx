@@ -97,7 +97,7 @@ export default function ScrollCarousel() {
   if (isMobile) {
     return (
       <section
-        id="features"
+        id="how-it-works"
         className="py-[10%] space-y-16 bg-black text-white mx-auto w-4/5"
       >
         <TextBlurCopy>
@@ -139,7 +139,7 @@ export default function ScrollCarousel() {
   // Desktop layout
   return (
     <section
-      id="features"
+      id="how-it-works"
       ref={containerRef}
       className="relative w-full h-screen overflow-hidden"
     >

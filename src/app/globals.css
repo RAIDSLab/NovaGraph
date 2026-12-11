@@ -441,3 +441,12 @@ body {
   --typography-warn: var(--yellow-5);
   --typography-critical: var(--red-5);
 }
+
+/* Canvas label of the selected node (Cosmograph nodeLabelClassName). */
+.ng-label-selected {
+  background: #5f5ffa !important;
+  color: #ffffff !important;
+  font-weight: 600 !important;
+  font-size: 14px !important;
+  z-index: 1;
+}

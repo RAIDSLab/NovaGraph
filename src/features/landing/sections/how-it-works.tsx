@@ -34,7 +34,7 @@ const FEATURES = [
 export default function HowItWorks() {
   return (
     <section
-      id="how-it-works"
+      id="architecture"
       className="my-[10%] mx-auto w-11/12 space-y-16 bg-black text-white"
     >
       <TextBlurCopy>

@@ -32,9 +32,9 @@ const DeleteNodeButton = observer(
             edges: result.edges,
             nodeTables: result.nodeTables,
             edgeTables: result.edgeTables,
-            directed: (result as any).directed ?? database.graph.directed,
+            directed: result.directed,
           });
-          toast.success("Node deleted successfully!");
+          toast.success("Node deleted");
           onClose();
         },
       }
@@ -48,16 +48,17 @@ const DeleteNodeButton = observer(
       <AlertDialog>
         <AlertDialogTrigger asChild>
           <Button
-            variant="critical"
-            className="w-full font-bold"
+            variant="ghost"
+            size="sm"
+            className="text-typography-critical hover:text-typography-critical"
             disabled={isLoading}
+            title="Delete node"
+            aria-label="Delete node"
           >
             {isLoading ? (
               <Loader className="animate-spin" />
             ) : (
-              <>
-                <Trash2 className="size-4" /> Delete Node
-              </>
+              <Trash2 className="size-4" />
             )}
           </Button>
         </AlertDialogTrigger>
@@ -74,7 +75,7 @@ const DeleteNodeButton = observer(
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
             <AlertDialogAction onClick={() => handleDelete(node)}>
-              Continue
+              Delete
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

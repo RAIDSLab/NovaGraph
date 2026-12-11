@@ -26,7 +26,7 @@ const PROBLEMATIC_DATABASES_KEY = "kuzu_problematic_databases";
  */
 export function getProblematicDatabases(): Set<string> {
   try {
-    if (typeof sessionStorage === 'undefined') {
+    if (typeof sessionStorage === "undefined") {
       return new Set<string>();
     }
     const stored = sessionStorage.getItem(PROBLEMATIC_DATABASES_KEY);
@@ -35,7 +35,10 @@ export function getProblematicDatabases(): Set<string> {
       return new Set(list);
     }
   } catch (error) {
-    console.warn("[KuzuDatabaseRecovery] Failed to read problematic databases list:", error);
+    console.warn(
+      "[KuzuDatabaseRecovery] Failed to read problematic databases list:",
+      error
+    );
   }
   return new Set<string>();
 }
@@ -45,15 +48,23 @@ export function getProblematicDatabases(): Set<string> {
  */
 export function markDatabaseAsProblematic(dbName: string) {
   try {
-    if (typeof sessionStorage === 'undefined') {
+    if (typeof sessionStorage === "undefined") {
       return;
     }
     const problematic = getProblematicDatabases();
     problematic.add(dbName);
-    sessionStorage.setItem(PROBLEMATIC_DATABASES_KEY, JSON.stringify(Array.from(problematic)));
-    console.warn(`[KuzuDatabaseRecovery] Marked database '${dbName}' as problematic`);
+    sessionStorage.setItem(
+      PROBLEMATIC_DATABASES_KEY,
+      JSON.stringify(Array.from(problematic))
+    );
+    console.warn(
+      `[KuzuDatabaseRecovery] Marked database '${dbName}' as problematic`
+    );
   } catch (error) {
-    console.warn("[KuzuDatabaseRecovery] Failed to mark database as problematic:", error);
+    console.warn(
+      "[KuzuDatabaseRecovery] Failed to mark database as problematic:",
+      error
+    );
   }
 }
 
@@ -62,12 +73,15 @@ export function markDatabaseAsProblematic(dbName: string) {
  */
 export function unmarkDatabaseAsProblematic(dbName: string) {
   try {
-    if (typeof sessionStorage === 'undefined') {
+    if (typeof sessionStorage === "undefined") {
       return;
     }
     const problematic = getProblematicDatabases();
     problematic.delete(dbName);
-    sessionStorage.setItem(PROBLEMATIC_DATABASES_KEY, JSON.stringify(Array.from(problematic)));
+    sessionStorage.setItem(
+      PROBLEMATIC_DATABASES_KEY,
+      JSON.stringify(Array.from(problematic))
+    );
   } catch (error) {
     console.warn("[KuzuDatabaseRecovery] Failed to unmark database:", error);
   }
@@ -78,12 +92,15 @@ export function unmarkDatabaseAsProblematic(dbName: string) {
  */
 export function clearProblematicDatabases() {
   try {
-    if (typeof sessionStorage === 'undefined') {
+    if (typeof sessionStorage === "undefined") {
       return;
     }
     sessionStorage.removeItem(PROBLEMATIC_DATABASES_KEY);
   } catch (error) {
-    console.warn("[KuzuDatabaseRecovery] Failed to clear problematic databases:", error);
+    console.warn(
+      "[KuzuDatabaseRecovery] Failed to clear problematic databases:",
+      error
+    );
   }
 }
 
@@ -91,7 +108,7 @@ export function clearProblematicDatabases() {
  * Check if an error indicates database connection failure
  */
 export function isDatabaseConnectionError(error: Error | string): boolean {
-  const errorMessage = typeof error === 'string' ? error : error.message;
+  const errorMessage = typeof error === "string" ? error : error.message;
   const connectionErrorPatterns = [
     /database not connected/i,
     /database.*does not exist/i,
@@ -102,26 +119,25 @@ export function isDatabaseConnectionError(error: Error | string): boolean {
     /database.*error/i,
     /operation timeout/i,
   ];
-  return connectionErrorPatterns.some(pattern => pattern.test(errorMessage));
+  return connectionErrorPatterns.some((pattern) => pattern.test(errorMessage));
 }
 
 /**
  * Check if an error is memory-related
  */
+const MEMORY_ERROR_PATTERN =
+  /out of memory|\boom\b|allocation failed|failed to allocate|cannot enlarge memory|maximum memory|memory access out of bounds|bad_alloc/i;
+
 export function isMemoryError(error: Error | string): boolean {
-  const errorMessage = typeof error === 'string' ? error : error.message;
-  return (
-    errorMessage.includes("Out of Memory") ||
-    errorMessage.includes("memory") ||
-    errorMessage.includes("crash")
-  );
+  const errorMessage = typeof error === "string" ? error : error.message;
+  return MEMORY_ERROR_PATTERN.test(errorMessage);
 }
 
 /**
  * Check if an error should trigger database recovery
  */
 export function shouldTriggerRecovery(error: Error | string): boolean {
-  const errorMessage = typeof error === 'string' ? error : error.message;
+  const errorMessage = typeof error === "string" ? error : error.message;
   return (
     isDatabaseConnectionError(errorMessage) ||
     isMemoryError(errorMessage) ||
@@ -129,4 +145,3 @@ export function shouldTriggerRecovery(error: Error | string): boolean {
     errorMessage.includes("too large")
   );
 }
-

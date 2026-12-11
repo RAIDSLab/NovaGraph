@@ -1,21 +1,26 @@
-import {
-  useDynamicRowHeight,
-  type RowComponentProps,
-} from "react-window";
+import { useMemo } from "react";
 
 import { createGraphAlgorithm, type GraphAlgorithmResult } from "../types";
 import { AlgorithmOutputShell } from "../../components/algorithm-output-shell";
 import { ClickableNodeLabel } from "../../components/clickable-node-label";
-import { VirtualizedListPanel } from "../../components/virtualized-list-panel";
+import { BfsLayersView } from "../../components/bfs-layers-view";
+import { useStore } from "../../../hooks/use-store";
 
 import { createAlgorithmSelectInput } from "~/features/visualizer/inputs";
 import { bfsSliceSteps } from "~/features/visualizer/layer-slice";
 import type { BFSOutputData } from "~/igraph/algorithms/PathFinding/IgraphBFS";
 
 export const bfs = createGraphAlgorithm<BFSOutputData>({
+  id: "bfs",
   title: "Breadth-First Search",
   description:
-    "Traverses the graph from a source by exploring all neighbors level by level. It continues until all nodes are visited.",
+    "Traverses the graph from a source by exploring all neighbors level by level. It continues until every node reachable from the source is visited.",
+  ai: {
+    questions: [
+      "Which nodes can be reached from a start node, and how many hops away?",
+      "Explore outward from one node, layer by layer",
+    ],
+  },
   inputs: [
     createAlgorithmSelectInput({
       id: "bfs-start-node",
@@ -34,10 +39,37 @@ export const bfs = createGraphAlgorithm<BFSOutputData>({
 
 function BFS(props: GraphAlgorithmResult<BFSOutputData>) {
   const { source, nodesFound, layers } = props.data;
+  const { database } = useStore();
+  const graphSize = database.graph.nodes.length;
 
-  const rowHeight = useDynamicRowHeight({
-    defaultRowHeight: 48,
-  });
+  const largest = useMemo(() => {
+    let best = layers[0];
+    for (const layer of layers) {
+      if (
+        layer.index > 0 &&
+        (best.index === 0 || layer.layer.length > best.layer.length)
+      ) {
+        best = layer;
+      }
+    }
+    return best;
+  }, [layers]);
+
+  const share = graphSize > 0 ? (nodesFound / graphSize) * 100 : 0;
+  const stats: [string, string][] = [
+    ["Source", source],
+    [
+      "Reached",
+      `${nodesFound.toLocaleString()} (${share > 0 && share < 1 ? "<1" : Math.round(share)}% of nodes)`,
+    ],
+    ["Farthest", `${Math.max(0, layers.length - 1)} hops`],
+  ];
+  if (largest && largest.index > 0) {
+    stats.push([
+      "Largest layer",
+      `${largest.index} (${largest.layer.length.toLocaleString()} nodes)`,
+    ]);
+  }
 
   return (
     <AlgorithmOutputShell
@@ -47,106 +79,61 @@ function BFS(props: GraphAlgorithmResult<BFSOutputData>) {
             ✓ BFS completed successfully
           </p>
 
-          <div className="flex flex-col gap-1.5 text-sm">
-            <div className="flex items-start justify-between gap-4">
-              <span className="text-typography-secondary">Source:</span>
-              <span className="min-w-0 text-right font-medium text-typography-primary break-words">
-                {source}
-              </span>
-            </div>
-            <div className="flex items-start justify-between gap-4">
-              <span className="text-typography-secondary">Nodes Found:</span>
-              <span className="min-w-0 text-right font-medium text-typography-primary break-words">
-                {nodesFound}
-              </span>
-            </div>
-            <div className="flex items-start justify-between gap-4">
-              <span className="text-typography-secondary">
-                Number of Layers:
-              </span>
-              <span className="min-w-0 text-right font-medium text-typography-primary break-words">
-                {layers.length}
-              </span>
-            </div>
+          <div className="flex flex-wrap gap-x-6 gap-y-1 text-sm">
+            {stats.map(([name, value]) => (
+              <div key={name} className="flex min-w-0 items-baseline gap-1.5">
+                <span className="text-typography-secondary">{name}:</span>
+                <span className="min-w-0 font-medium text-typography-primary break-words">
+                  {value}
+                </span>
+              </div>
+            ))}
           </div>
         </>
       }
       body={
-        <div className="flex min-h-0 flex-1 flex-col gap-3 border-t border-t-border pt-3 isolate">
-          <h3 className="shrink-0 font-semibold">Layers</h3>
-          <VirtualizedListPanel
-            rowComponent={BFSLayerRowComponent}
-            rowCount={layers.length + 1}
-            rowHeight={rowHeight}
-            rowProps={{ layers }}
-          />
+        <div className="flex min-h-0 flex-1 flex-col border-t border-t-border pt-3 isolate">
+          {layers.length <= 1 ? (
+            <p className="text-sm text-typography-secondary">
+              No other node can be reached from{" "}
+              <ClickableNodeLabel label={source} variant="inline" /> along the
+              edge directions. Pick a start node with outgoing edges.
+            </p>
+          ) : (
+            <BfsLayersView
+              key={`${source}-${nodesFound}`}
+              layers={layers}
+              nodesFound={nodesFound}
+            />
+          )}
         </div>
       }
       footer={
         <ul className="text-typography-secondary text-sm list-disc list-inside space-y-1">
-            <li>
-              Breadth-First Search (BFS) explores the graph layer by layer,
-              starting from <span className="font-medium">{source}</span>,
-              visiting all nearby nodes before moving farther away.
-            </li>
-            <li>
-              It's commonly used to find the{" "}
-              <span className="font-medium">shortest path (in hops)</span> between
-              nodes in an unweighted graph or to discover connected components.
-            </li>
-            <li>
-              <span className="font-medium">{nodesFound}</span> nodes were
-              reachable from the source and grouped into{" "}
-              <span className="font-medium">{layers.length}</span> layers.
-            </li>
-            <li>
-              Each layer represents nodes that are the same distance from the
-              source. Layer 0 is the source itself; later layers are farther
-              away.
-            </li>
-            <li>
-              If some nodes don't appear in any layer, they're not reachable from{" "}
-              <span className="font-medium">{source}</span>.
-            </li>
-          </ul>
+          <li>
+            Breadth-First Search (BFS) explores the graph layer by layer,
+            starting from <span className="font-medium">{source}</span>,
+            visiting all nearby nodes before moving farther away.
+          </li>
+          <li>
+            Layer <span className="font-medium">k</span> holds the nodes exactly
+            k hops from the source, so the layer number is the{" "}
+            <span className="font-medium">shortest distance in hops</span> (edge
+            weights are ignored).
+          </li>
+          <li>
+            <span className="font-medium">{nodesFound}</span> nodes were reached
+            in <span className="font-medium">{layers.length}</span> layers. Pick
+            a layer on the left to list its nodes; a bar shows the layer&apos;s
+            size.
+          </li>
+          <li>
+            Nodes in no layer are not reachable from{" "}
+            <span className="font-medium">{source}</span> along the edge
+            directions.
+          </li>
+        </ul>
       }
     />
-  );
-}
-
-function BFSLayerRowComponent({
-  index,
-  style,
-  layers,
-}: RowComponentProps<{ layers: BFSOutputData["layers"] }>) {
-  if (index === 0) {
-    return (
-      <div key={index} className="grid grid-cols-3 bg-tabdock" style={style}>
-        <span className="font-semibold text-sm px-3 py-1.5">Layer Index</span>
-        <span className="col-span-2 font-semibold text-sm px-3 py-1.5">
-          Nodes in Layer
-        </span>
-      </div>
-    );
-  }
-
-  const layer = layers[index - 1];
-  return (
-    <div
-      key={index}
-      className="grid grid-cols-3 not-odd:bg-neutral-low/50"
-      style={style}
-    >
-      <span className="font-semibold px-3 py-1.5">{layer.index}</span>
-      <span className="col-span-2 flex flex-wrap gap-1 font-semibold px-3 py-1.5">
-        {layer.layer.map((nodeLabel, i) => (
-          <ClickableNodeLabel
-            key={`${index}-${i}-${nodeLabel}`}
-            label={nodeLabel}
-            variant="chip"
-          />
-        ))}
-      </span>
-    </div>
   );
 }

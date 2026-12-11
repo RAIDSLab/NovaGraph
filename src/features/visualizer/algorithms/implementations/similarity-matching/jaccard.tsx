@@ -1,18 +1,30 @@
+import { useEffect, useRef, useState } from "react";
 import { Grid, type CellComponentProps } from "react-window";
+import { toast } from "sonner";
 
 import { createGraphAlgorithm, type GraphAlgorithmResult } from "../types";
 import { ClickableNodeLabel } from "../../components/clickable-node-label";
 import { FlexibleScrollPanel } from "../../components/flexible-scroll-panel";
 import { WhatThisMeansSection } from "../../components/what-this-means-section";
 
+import { validateJaccardNodes } from "./jaccard-validator";
+
 import { createAlgorithmSelectInput } from "~/features/visualizer/inputs";
+import { JACCARD_MAX_NODES } from "~/features/visualizer/result-caps";
 import type { JaccardSimilarityOutputData } from "~/igraph/algorithms/Misc/IgraphJaccardSimilarity";
 
 export const jaccardSimilarity =
   createGraphAlgorithm<JaccardSimilarityOutputData>({
+    id: "jaccard",
     title: "Jaccard Similarity",
     description:
-      "Measures the similarity between two sets of nodes. Enter at least 2 nodes to compare.",
+      "Measures how similar chosen nodes are by the overlap of their neighbour sets. Enter 2 to 32 nodes to compare.",
+    ai: {
+      questions: [
+        "Compare chosen nodes by the overlap of their neighbours",
+        "Which of these nodes have the most contacts in common?",
+      ],
+    },
     inputs: [
       createAlgorithmSelectInput({
         id: "jaccard-nodes",
@@ -22,14 +34,13 @@ export const jaccardSimilarity =
         multiple: true,
         required: true,
         validator: (value) => {
-          if (value.length > 1) {
-            return { success: true };
-          } else {
-            return {
-              success: false,
-              message: "Enter at least 2 nodes to compare.",
-            };
+          const result = validateJaccardNodes(value);
+          if (!result.success && value.length > JACCARD_MAX_NODES) {
+            toast.error(result.message ?? "Too many nodes.", {
+              id: "jaccard-node-cap",
+            });
           }
+          return result;
         },
       }),
     ],
@@ -45,44 +56,37 @@ function Jaccard(props: GraphAlgorithmResult<JaccardSimilarityOutputData>) {
     <div className="flex h-full min-h-0 flex-col gap-2">
       <div className="shrink-0 space-y-2">
         <p className="font-medium text-sm text-positive">
-        ✓ Jaccard Similarity completed successfully
-      </p>
+          ✓ Jaccard Similarity completed successfully
+        </p>
 
-      {/* Statistics */}
-      <div className="flex flex-col gap-1.5 text-sm">
-        <div className="flex items-start justify-between gap-4">
-          <span className="text-typography-secondary">Source:</span>
-          <span className="min-w-0 text-right font-medium text-typography-primary break-words">
-            {maxSimilarity.node1}
-          </span>
+        {/* Statistics */}
+        <div className="flex flex-wrap gap-x-6 gap-y-1 text-sm">
+          <div className="flex min-w-0 items-baseline gap-1.5">
+            <span className="text-typography-secondary">Source:</span>
+            <span className="min-w-0 font-medium text-typography-primary break-words">
+              {maxSimilarity.node1}
+            </span>
+          </div>
+          <div className="flex min-w-0 items-baseline gap-1.5">
+            <span className="text-typography-secondary">Target:</span>
+            <span className="min-w-0 font-medium text-typography-primary break-words">
+              {maxSimilarity.node2}
+            </span>
+          </div>
+          <div className="flex min-w-0 items-baseline gap-1.5">
+            <span className="text-typography-secondary">Max Similarity:</span>
+            <span className="min-w-0 font-medium text-typography-primary break-words">
+              {maxSimilarity.similarity?.toFixed(2) ?? "—"}
+            </span>
+          </div>
         </div>
-        <div className="flex items-start justify-between gap-4">
-          <span className="text-typography-secondary">Target:</span>
-          <span className="min-w-0 text-right font-medium text-typography-primary break-words">
-            {maxSimilarity.node2}
-          </span>
-        </div>
-        <div className="flex items-start justify-between gap-4">
-          <span className="text-typography-secondary">Max Similarity:</span>
-          <span className="min-w-0 text-right font-medium text-typography-primary break-words">
-            {maxSimilarity.similarity}
-          </span>
-        </div>
-      </div>
 
-      {/* Similarity Matrix */}
+        {/* Similarity Matrix */}
       </div>
       <div className="flex min-h-0 flex-1 flex-col gap-3 border-t border-t-border pt-3 isolate">
         <h3 className="shrink-0 font-semibold">Similarity Matrix</h3>
         <FlexibleScrollPanel>
-          <Grid
-            cellComponent={JaccardSimilarityCellComponent}
-            columnCount={nodes.length + 1}
-            rowCount={nodes.length + 1}
-            rowHeight={32}
-            columnWidth={200}
-            cellProps={{ nodes, similarityMatrix }}
-          />
+          <JaccardGrid nodes={nodes} similarityMatrix={similarityMatrix} />
         </FlexibleScrollPanel>
       </div>
 
@@ -108,7 +112,7 @@ function Jaccard(props: GraphAlgorithmResult<JaccardSimilarityOutputData>) {
             <span className="font-medium">{maxSimilarity.node1}</span> ↔{" "}
             <span className="font-medium">{maxSimilarity.node2}</span> with{" "}
             <span className="font-medium">
-              {maxSimilarity.similarity.toFixed(2)}
+              {maxSimilarity.similarity?.toFixed(2) ?? "—"}
             </span>
             .
           </li>
@@ -126,6 +130,50 @@ function Jaccard(props: GraphAlgorithmResult<JaccardSimilarityOutputData>) {
           </li>
         </ul>
       </WhatThisMeansSection>
+    </div>
+  );
+}
+
+/** Narrowest a matrix column gets; wider screens share the width out. */
+const MIN_COLUMN_WIDTH = 140;
+
+function JaccardGrid({
+  nodes,
+  similarityMatrix,
+}: {
+  nodes: JaccardSimilarityOutputData["nodes"];
+  similarityMatrix: JaccardSimilarityOutputData["similarityMatrix"];
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(0);
+  useEffect(() => {
+    const element = ref.current;
+    if (!element) return;
+    const update = () => setWidth(element.clientWidth);
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+
+  const columns = nodes.length + 1;
+  const columnWidth = Math.max(
+    MIN_COLUMN_WIDTH,
+    Math.floor((width - 2) / columns)
+  );
+
+  return (
+    <div ref={ref} className="h-full w-full">
+      {width > 0 && (
+        <Grid
+          cellComponent={JaccardSimilarityCellComponent}
+          columnCount={columns}
+          rowCount={nodes.length + 1}
+          rowHeight={40}
+          columnWidth={columnWidth}
+          cellProps={{ nodes, similarityMatrix }}
+        />
+      )}
     </div>
   );
 }
@@ -153,7 +201,7 @@ function JaccardSimilarityCellComponent({
       <div
         key={`${columnIndex}-${rowIndex}`}
         style={style}
-        className="bg-neutral-low border border-border flex items-center justify-center text-xs font-semibold"
+        className="bg-neutral-low border border-border flex items-center justify-center px-2 text-sm font-medium"
       >
         <ClickableNodeLabel
           label={nodes[columnIndex - 1]}
@@ -170,7 +218,7 @@ function JaccardSimilarityCellComponent({
       <div
         key={`${columnIndex}-${rowIndex}`}
         style={style}
-        className="bg-neutral-low border border-border flex items-center justify-center text-xs font-semibold"
+        className="bg-neutral-low border border-border flex items-center justify-center px-2 text-sm font-medium"
       >
         <ClickableNodeLabel
           label={nodes[rowIndex - 1]}
@@ -190,8 +238,14 @@ function JaccardSimilarityCellComponent({
 
   return (
     <div
-      style={style}
-      className="border border-border flex items-center justify-center text-xs"
+      // Tinted by value, so the matrix reads as a heatmap.
+      style={{
+        ...style,
+        backgroundColor: isDiagonal
+          ? undefined
+          : `rgb(95 95 250 / ${(Math.min(1, Math.max(0, v)) * 0.45).toFixed(3)})`,
+      }}
+      className="border border-border flex items-center justify-center text-sm tabular-nums"
       title={`${nodes[r]} ↔ ${nodes[c]} = ${v.toFixed(2)}`}
     >
       <span

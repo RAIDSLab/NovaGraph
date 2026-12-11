@@ -116,22 +116,23 @@ import {
   type JaccardSimilarityResult,
 } from "../algorithms/Misc/IgraphJaccardSimilarity";
 import type { GraphModule, KuzuToIgraphParseResult } from "../types";
-import { parseKuzuToIgraphInput } from "../utils/parseKuzuToIgraphInput";
 import {
   emptyGraphPrepTiming,
   type GraphPrepTiming,
   type IgraphWorkerRunAlgorithmResponse,
   type WorkerBenchmarkTiming,
 } from "../benchmark-timing";
-
-import { computeGraphFingerprint } from "../utils/graphFingerprint";
+import { decidePrepareGraph } from "../utils/prepareGraphCache";
+import { collectResultTransfers } from "../utils/collectTransfers";
+import { describeWasmMemoryError } from "../utils/wasm-memory-error";
+import { parseFromCompact } from "../utils/parseKuzuToIgraphInput";
 import type {
   AlgorithmSegmentTiming,
   AlgorithmTimedResult,
 } from "../utils/runIgraphAlgo";
 
 import type {
-  IgraphWorkerGraphSnapshot,
+  IgraphWorkerCompactTopology,
   IgraphWorkerMessage,
   IgraphWorkerResponse,
   IgraphWorkerMessageType,
@@ -173,9 +174,26 @@ type WorkerAlgorithmResult =
   | JaccardSimilarityResult
   | MissingEdgePredictionResult;
 
+type GraphModuleWithHeap = GraphModule & {
+  _malloc?: (size: number) => number;
+  _free?: (ptr: number) => void;
+  HEAP32?: Int32Array;
+  HEAPF64?: Float64Array;
+  create_graph_from_ptrs?: (
+    nodes: number,
+    srcPtr: number,
+    dstPtr: number,
+    edgeCount: number,
+    directed: boolean,
+    weightPtr: number
+  ) => void;
+};
+
 let moduleInstance: GraphModule | null = null;
-let preparedGraphFingerprint: string | null = null;
-let cachedGraphSnapshot: IgraphWorkerGraphSnapshot | null = null;
+let cachedCompact: IgraphWorkerCompactTopology | null = null;
+let cachedParse: KuzuToIgraphParseResult | null = null;
+let topologyVersion: string | null = null;
+let wasmDirectedness: boolean | null = null;
 let wasmModuleInitMs: number | null = null;
 
 const getModule = async (): Promise<GraphModule> => {
@@ -187,63 +205,136 @@ const getModule = async (): Promise<GraphModule> => {
   return moduleInstance;
 };
 
-const resolveGraphSnapshot = (
+const cacheCompact = (compact: IgraphWorkerCompactTopology) => {
+  if (compact.topologyVersion !== topologyVersion) {
+    cachedParse = null;
+  }
+  cachedCompact = compact;
+};
+
+const resolveCompact = (
   payload: IgraphWorkerRunAlgorithmPayload
-): IgraphWorkerGraphSnapshot => {
-  if (payload.graphSnapshot) {
-    return payload.graphSnapshot;
+): IgraphWorkerCompactTopology => {
+  if (payload.compact) {
+    cacheCompact(payload.compact);
+    return payload.compact;
   }
   if (
     payload.graphVersion &&
-    payload.graphVersion === preparedGraphFingerprint &&
-    cachedGraphSnapshot
+    payload.graphVersion === topologyVersion &&
+    cachedCompact
   ) {
-    return cachedGraphSnapshot;
+    return cachedCompact;
   }
   throw new Error(
-    "Igraph worker graph is out of sync. Provide graphSnapshot or call syncGraph first."
+    "Igraph worker graph is out of sync. Provide compact topology or call syncGraph first."
+  );
+};
+
+const createWasmGraph = async (
+  mod: GraphModule,
+  parseResult: KuzuToIgraphParseResult
+) => {
+  const input = parseResult.IgraphInput;
+  const heapMod = mod as GraphModuleWithHeap;
+  const edgeCount = input.src.length;
+  const canUsePtrs =
+    typeof heapMod.create_graph_from_ptrs === "function" &&
+    typeof heapMod._malloc === "function" &&
+    typeof heapMod._free === "function" &&
+    heapMod.HEAP32 &&
+    (!input.weight || heapMod.HEAPF64);
+
+  await mod.cleanupGraph();
+
+  if (canUsePtrs) {
+    const srcPtr = heapMod._malloc(input.src.byteLength);
+    const dstPtr = heapMod._malloc(input.dst.byteLength);
+    let weightPtr = 0;
+    try {
+      heapMod.HEAP32.set(input.src, srcPtr >> 2);
+      heapMod.HEAP32.set(input.dst, dstPtr >> 2);
+      if (input.weight) {
+        weightPtr = heapMod._malloc(input.weight.byteLength);
+        heapMod.HEAPF64.set(input.weight, weightPtr >> 3);
+      }
+      heapMod.create_graph_from_ptrs(
+        input.nodes,
+        srcPtr,
+        dstPtr,
+        edgeCount,
+        input.directed,
+        weightPtr
+      );
+    } finally {
+      heapMod._free(srcPtr);
+      heapMod._free(dstPtr);
+      if (weightPtr) heapMod._free(weightPtr);
+    }
+    return;
+  }
+
+  await mod.create_graph_from_kuzu_to_igraph(
+    input.nodes,
+    input.src,
+    input.dst,
+    input.directed,
+    input.weight
   );
 };
 
 const prepareGraphData = async ({
-  graphSnapshot,
+  compact,
   directed,
   forceUndirected,
   forceDirected,
 }: {
-  graphSnapshot: IgraphWorkerGraphSnapshot;
+  compact: IgraphWorkerCompactTopology;
   directed: boolean;
   forceUndirected?: boolean;
   forceDirected?: boolean;
-}): Promise<{ parseResult: KuzuToIgraphParseResult; prepTiming: GraphPrepTiming }> => {
-  const nextDirected = forceDirected ? true : forceUndirected ? false : directed;
-  const parseStart = performance.now();
-  const parseResult = parseKuzuToIgraphInput(
-    graphSnapshot.nodes,
-    graphSnapshot.edges,
+}): Promise<{
+  parseResult: KuzuToIgraphParseResult;
+  prepTiming: GraphPrepTiming;
+}> => {
+  const nextDirected = forceDirected
+    ? true
+    : forceUndirected
+      ? false
+      : directed;
+  const decision = decidePrepareGraph(
+    { topologyVersion, wasmDirectedness },
+    compact.topologyVersion,
     nextDirected
   );
-  const parseMs = performance.now() - parseStart;
-  const graphHash = computeGraphFingerprint(parseResult);
+
+  const parseStart = performance.now();
+  let parseResult: KuzuToIgraphParseResult;
+  if (decision.skipParse && cachedParse) {
+    parseResult = {
+      ...cachedParse,
+      IgraphInput: {
+        ...cachedParse.IgraphInput,
+        directed: nextDirected,
+      },
+    };
+  } else {
+    parseResult = parseFromCompact(compact, nextDirected);
+    cachedParse = parseResult;
+    topologyVersion = compact.topologyVersion;
+  }
+  const parseMs = decision.skipParse ? 0 : performance.now() - parseStart;
+
   const mod = await getModule();
   const initMs = wasmModuleInitMs;
   wasmModuleInitMs = null;
 
-  const cacheHit = graphHash === preparedGraphFingerprint;
   let createMs = 0;
-  if (!cacheHit) {
+  if (decision.rebuildWasm) {
     const createStart = performance.now();
-    const input = parseResult.IgraphInput;
-    await mod.cleanupGraph();
-    await mod.create_graph_from_kuzu_to_igraph(
-      input.nodes,
-      input.src,
-      input.dst,
-      input.directed,
-      input.weight
-    );
+    await createWasmGraph(mod, parseResult);
     createMs = performance.now() - createStart;
-    preparedGraphFingerprint = graphHash;
+    wasmDirectedness = nextDirected;
   }
 
   const prepTiming: GraphPrepTiming = {
@@ -251,8 +342,8 @@ const prepareGraphData = async ({
     total_ms: parseMs + (initMs ?? 0) + createMs,
     parse_kuzu_to_igraph_ms: parseMs,
     wasm_module_init_ms: initMs,
-    create_graph_ms: cacheHit ? 0 : createMs,
-    graph_cache_hit: cacheHit,
+    create_graph_ms: decision.rebuildWasm ? createMs : 0,
+    graph_cache_hit: !decision.rebuildWasm,
   };
 
   return { parseResult, prepTiming };
@@ -261,18 +352,18 @@ const prepareGraphData = async ({
 const syncGraph = async (
   payload: IgraphWorkerSyncGraphPayload
 ): Promise<{ graphVersion: string; directed: boolean }> => {
-  cachedGraphSnapshot = payload.graphSnapshot;
-  await prepareGraphData({
-    graphSnapshot: payload.graphSnapshot,
+  cacheCompact(payload.compact);
+  const { parseResult } = await prepareGraphData({
+    compact: payload.compact,
     directed: payload.directed,
     forceUndirected: false,
   });
-  if (!preparedGraphFingerprint) {
+  if (!topologyVersion) {
     throw new Error("Failed to prepare igraph graph during sync");
   }
   return {
-    graphVersion: preparedGraphFingerprint,
-    directed: payload.directed,
+    graphVersion: topologyVersion,
+    directed: parseResult.IgraphInput.directed,
   };
 };
 
@@ -287,7 +378,10 @@ const executeAlgorithm = async (
   mod: GraphModule,
   graphData: KuzuToIgraphParseResult,
   payload: IgraphWorkerRunAlgorithmPayload
-): Promise<{ result: WorkerAlgorithmResult; segmentTiming: AlgorithmSegmentTiming }> => {
+): Promise<{
+  result: WorkerAlgorithmResult;
+  segmentTiming: AlgorithmSegmentTiming;
+}> => {
   const args = payload.args;
   switch (payload.algorithm) {
     case "bfs":
@@ -314,20 +408,30 @@ const executeAlgorithm = async (
         igraphDijkstraAToB(mod, graphData, String(args[0]), String(args[1]))
       );
     case "dijkstraAToAll":
-      return runTimed(() => igraphDijkstraAToAll(mod, graphData, String(args[0])));
+      return runTimed(() =>
+        igraphDijkstraAToAll(mod, graphData, String(args[0]))
+      );
     case "bellmanFordAToB":
       return runTimed(() =>
         igraphBellmanFordAToB(mod, graphData, String(args[0]), String(args[1]))
       );
     case "bellmanFordAToAll":
-      return runTimed(() => igraphBellmanFordAToAll(mod, graphData, String(args[0])));
+      return runTimed(() =>
+        igraphBellmanFordAToAll(mod, graphData, String(args[0]))
+      );
     case "randomWalk":
       return runTimed(() =>
         igraphRandomWalk(mod, graphData, String(args[0]), Number(args[1]))
       );
     case "yenKShortestPaths":
       return runTimed(() =>
-        igraphYen(mod, graphData, String(args[0]), String(args[1]), Number(args[2]))
+        igraphYen(
+          mod,
+          graphData,
+          String(args[0]),
+          String(args[1]),
+          Number(args[2])
+        )
       );
     case "minimumSpanningTree":
       return runTimed(() => igraphMST(mod, graphData));
@@ -366,10 +470,17 @@ const executeAlgorithm = async (
     case "triangles":
       return runTimed(() => igraphTriangles(mod, graphData));
     case "jaccardSimilarity":
-      return runTimed(() => igraphJaccardSimilarity(mod, graphData, args[0] as string[]));
+      return runTimed(() =>
+        igraphJaccardSimilarity(mod, graphData, args[0] as string[])
+      );
     case "missingEdgePrediction":
       return runTimed(() =>
-        igraphMissingEdgePrediction(mod, graphData, Number(args[0]), Number(args[1]))
+        igraphMissingEdgePrediction(
+          mod,
+          graphData,
+          Number(args[0]),
+          Number(args[1])
+        )
       );
     default:
       throw new Error(`Unsupported algorithm: ${payload.algorithm}`);
@@ -380,29 +491,47 @@ const runAlgorithm = async (
   payload: IgraphWorkerRunAlgorithmPayload
 ): Promise<IgraphWorkerRunAlgorithmResponse<WorkerAlgorithmResult>> => {
   const mod = await getModule();
-  const graphSnapshot = resolveGraphSnapshot(payload);
+  const compact = resolveCompact(payload);
   const { parseResult: graphData, prepTiming } = await prepareGraphData({
-    graphSnapshot,
+    compact,
     directed: payload.directed,
     forceUndirected: payload.forceUndirected,
     forceDirected: payload.forceDirected,
   });
 
-  const { result, segmentTiming } = await executeAlgorithm(mod, graphData, payload);
+  const { result, segmentTiming } = await executeAlgorithm(
+    mod,
+    graphData,
+    payload
+  );
 
   const benchmarkTiming: WorkerBenchmarkTiming = {
     T1_graph_prep_ms: prepTiming,
     T2_algorithm_core_ms: segmentTiming.T2_algorithm_core_ms,
     T3_result_postprocess_ms: segmentTiming.T3_result_postprocess_ms,
     worker_algorithm_ms:
-      segmentTiming.T2_algorithm_core_ms + segmentTiming.T3_result_postprocess_ms,
+      segmentTiming.T2_algorithm_core_ms +
+      segmentTiming.T3_result_postprocess_ms,
   };
 
   return { result, benchmarkTiming };
 };
 
-const postResponse = (response: IgraphWorkerResponse) => {
-  self.postMessage(response);
+const postResponse = (
+  response: IgraphWorkerResponse,
+  transfer?: Transferable[]
+) => {
+  // Dedicated workers accept a transfer list. The DOM lib types `self` as
+  // Window, whose postMessage takes a target origin instead.
+  const post = self.postMessage as (
+    message: IgraphWorkerResponse,
+    transfer?: Transferable[]
+  ) => void;
+  if (transfer?.length) {
+    post(response, transfer);
+    return;
+  }
+  post(response);
 };
 
 self.onmessage = async (
@@ -420,7 +549,10 @@ self.onmessage = async (
       case "runAlgorithm": {
         const payload = event.data as IgraphWorkerMessage<"runAlgorithm">;
         const result = await runAlgorithm(payload.data);
-        postResponse({ id, type, data: result });
+        postResponse(
+          { id, type, data: result },
+          collectResultTransfers(result.result)
+        );
         break;
       }
       case "dispose": {
@@ -431,8 +563,10 @@ self.onmessage = async (
             // Ignore cleanup errors during teardown.
           }
         }
-        preparedGraphFingerprint = null;
-        cachedGraphSnapshot = null;
+        topologyVersion = null;
+        wasmDirectedness = null;
+        cachedCompact = null;
+        cachedParse = null;
         moduleInstance = null;
         wasmModuleInitMs = null;
         postResponse({ id, type, data: { disposed: true } });
@@ -451,7 +585,7 @@ self.onmessage = async (
     postResponse({
       id,
       type,
-      error: error instanceof Error ? error.message : String(error),
+      error: describeWasmMemoryError(error),
     });
   }
 };

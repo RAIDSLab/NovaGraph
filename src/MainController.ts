@@ -10,6 +10,12 @@ import { IgraphController } from "./igraph/IgraphController";
 import { InMemoryGraphManager } from "./lib/InMemoryGraphManager";
 import type { GraphSnapshotState } from "./features/visualizer/types";
 
+/** Graph state after a write, with the direction of the current graph. */
+export type GraphWriteResult = GraphSnapshotState & { directed: boolean };
+
+/** Graph state of a freshly imported database. */
+export type GraphImportResult = GraphSnapshotState & { databaseName: string };
+
 /** Database facade surface exposed as `controller.db`. Methods are bound to MainController. */
 export type MainControllerDb = {
   getGraphDirection: () => boolean;
@@ -23,7 +29,7 @@ export type MainControllerDb = {
       isPrimary?: boolean;
     }[],
     relInfo?: { from: string; to: string } | null
-  ) => Promise<unknown>;
+  ) => Promise<GraphWriteResult>;
   createSchema: (
     type: "node" | "rel" | "NODE" | "REL",
     tableName: string,
@@ -37,14 +43,18 @@ export type MainControllerDb = {
       string,
       { value: any; success?: boolean; message?: string }
     >
-  ) => Promise<unknown>;
+  ) => Promise<GraphWriteResult>;
   updateNode: (
     node: GraphNode,
     values: Record<string, InputChangeResult<any>>
-  ) => Promise<unknown>;
-  deleteNode: (node: GraphNode) => Promise<unknown>;
+  ) => Promise<GraphWriteResult>;
+  deleteNode: (node: GraphNode) => Promise<GraphWriteResult>;
   executeQuery: (query: string) => Promise<unknown>;
   executeCliQuery: (query: string) => Promise<unknown>;
+  /** Checks one statement against the schema; it is planned, never executed. */
+  checkCliQuery: (
+    query: string
+  ) => Promise<{ ok: true } | { ok: false; error: string }>;
   getColumnTypes: (query: string) => Promise<unknown>;
   snapshotGraphState: () => Promise<GraphSnapshotState & { directed: boolean }>;
   createEdgeSchema: (
@@ -55,25 +65,25 @@ export type MainControllerDb = {
       | { name: string; type: PrimaryKeyType }
     )[],
     relationshipType?: "MANY_ONE" | "ONE_MANY" | "MANY_MANY" | "ONE_ONE"
-  ) => Promise<unknown>;
+  ) => Promise<GraphWriteResult>;
   createEdge: (
     node1: GraphNode,
     node2: GraphNode,
     edgeTable: EdgeSchema,
     attributes?: Record<string, InputChangeResult<any>>
-  ) => Promise<unknown>;
+  ) => Promise<GraphWriteResult>;
   deleteEdge: (
     node1: GraphNode,
     node2: GraphNode,
     isDirected: boolean,
     edgeTableName: string
-  ) => Promise<unknown>;
+  ) => Promise<GraphWriteResult>;
   updateEdge: (
     node1: GraphNode,
     node2: GraphNode,
     edgeTableName: string,
     values: Record<string, InputChangeResult<any>>
-  ) => Promise<unknown>;
+  ) => Promise<GraphWriteResult>;
   writeVirtualFile: (path: string, content: string) => Promise<unknown>;
   deleteVirtualFile: (path: string) => Promise<unknown>;
   createDatabase: (
@@ -95,7 +105,7 @@ export type MainControllerDb = {
     edgeTableName: string,
     isDirected?: boolean,
     persistent?: boolean
-  ) => Promise<unknown>;
+  ) => Promise<GraphImportResult>;
   importFromJSON: (
     databaseName: string,
     nodesText: string,
@@ -104,7 +114,7 @@ export type MainControllerDb = {
     edgeTableName: string,
     isDirected?: boolean,
     persistent?: boolean
-  ) => Promise<unknown>;
+  ) => Promise<GraphImportResult>;
   importFromGraphML: (
     databaseName: string,
     xmlText: string,
@@ -112,7 +122,7 @@ export type MainControllerDb = {
     edgeTableName: string,
     isDirected?: boolean,
     persistent?: boolean
-  ) => Promise<unknown>;
+  ) => Promise<GraphImportResult>;
   importFromGEXF: (
     databaseName: string,
     xmlText: string,
@@ -120,7 +130,7 @@ export type MainControllerDb = {
     edgeTableName: string,
     isDirected?: boolean,
     persistent?: boolean
-  ) => Promise<unknown>;
+  ) => Promise<GraphImportResult>;
 };
 
 class MainController {
@@ -209,6 +219,7 @@ class MainController {
       deleteNode: this._deleteNode.bind(this),
       executeQuery: this._executeQuery.bind(this),
       executeCliQuery: this._executeCliQuery.bind(this),
+      checkCliQuery: this._checkCliQuery.bind(this),
       getColumnTypes: this._getColumnTypes.bind(this),
       snapshotGraphState: this._snapshotGraphState.bind(this),
       createEdgeSchema: this._createEdgeSchema.bind(this),
@@ -261,6 +272,7 @@ class MainController {
   notifyIgraphGraphChanged(snapshot?: GraphSnapshotState) {
     const igraph = this._IgraphController;
     if (!igraph) return;
+    igraph.clearHeldGraphSync();
     igraph.invalidateGraphSync();
     if (snapshot) {
       igraph.scheduleBackgroundGraphSync(
@@ -271,6 +283,16 @@ class MainController {
     }
   }
 
+  holdIgraphGraphSync(snapshot: GraphSnapshotState) {
+    const igraph = this._IgraphController;
+    if (!igraph) return;
+    igraph.holdGraphSync(IgraphController.toWorkerSnapshot(snapshot));
+  }
+
+  releaseIgraphGraphHold() {
+    this._IgraphController?.clearHeldGraphSync();
+  }
+
   private _getGraphDirection(): boolean {
     const inMemory = this._getActiveInMemoryManager();
     if (!this._currentDatabasePersistent && inMemory) {
@@ -278,6 +300,14 @@ class MainController {
     }
     const metadata = kuzuController.getCurrentDatabaseMetadata?.();
     return metadata?.isDirected ?? true;
+  }
+
+  /** Attach the current graph direction to the graph state returned by a write. */
+  private async _graphWrite(
+    pending: GraphSnapshotState | Promise<GraphSnapshotState>
+  ): Promise<GraphWriteResult> {
+    const result = await pending;
+    return { ...result, directed: this._getGraphDirection() };
   }
 
   private async _createNodeSchema(
@@ -299,14 +329,16 @@ class MainController {
         primaryKeyType,
         properties
       );
-      return undefined;
+      return this._graphWrite(inMemory.snapshotGraphState());
     }
-    return kuzuController.createNodeSchema(
-      tableName,
-      primaryKey,
-      primaryKeyType,
-      properties,
-      relInfo
+    return this._graphWrite(
+      kuzuController.createNodeSchema(
+        tableName,
+        primaryKey,
+        primaryKeyType,
+        properties,
+        relInfo
+      )
     );
   }
 
@@ -335,9 +367,9 @@ class MainController {
   ) {
     const inMemory = this._getActiveInMemoryManager();
     if (!this._currentDatabasePersistent && inMemory) {
-      return inMemory.createNode(label, properties);
+      return this._graphWrite(inMemory.createNode(label, properties));
     }
-    return kuzuController.createNode(label, properties);
+    return this._graphWrite(kuzuController.createNode(label, properties));
   }
 
   private async _updateNode(
@@ -346,17 +378,17 @@ class MainController {
   ) {
     const inMemory = this._getActiveInMemoryManager();
     if (!this._currentDatabasePersistent && inMemory) {
-      return inMemory.updateNode(node, values);
+      return this._graphWrite(inMemory.updateNode(node, values));
     }
-    return kuzuController.updateNode(node, values);
+    return this._graphWrite(kuzuController.updateNode(node, values));
   }
 
   private async _deleteNode(node: GraphNode) {
     const inMemory = this._getActiveInMemoryManager();
     if (!this._currentDatabasePersistent && inMemory) {
-      return inMemory.deleteNode(node);
+      return this._graphWrite(inMemory.deleteNode(node));
     }
-    return kuzuController.deleteNode(node);
+    return this._graphWrite(kuzuController.deleteNode(node));
   }
 
   private async _executeQuery(query: string) {
@@ -385,6 +417,15 @@ class MainController {
       ...result,
       directed: this._getGraphDirection(),
     };
+  }
+
+  private async _checkCliQuery(query: string) {
+    if (!this._currentDatabasePersistent) {
+      throw new Error(
+        "Query checking is not supported for in-memory (non-persistent) graphs."
+      );
+    }
+    return kuzuController.checkCliQuery(query);
   }
 
   private async _getColumnTypes(query: string) {
@@ -430,14 +471,16 @@ class MainController {
         properties,
         relationshipType
       );
-      return undefined;
+      return this._graphWrite(inMemory.snapshotGraphState());
     }
-    return kuzuController.createEdgeSchema(
-      tableName,
-      tablePairs,
-      properties,
-      this._getGraphDirection(),
-      relationshipType
+    return this._graphWrite(
+      kuzuController.createEdgeSchema(
+        tableName,
+        tablePairs,
+        properties,
+        this._getGraphDirection(),
+        relationshipType
+      )
     );
   }
 
@@ -449,19 +492,18 @@ class MainController {
   ) {
     const inMemory = this._getActiveInMemoryManager();
     if (!this._currentDatabasePersistent && inMemory) {
-      return inMemory.createEdge(
+      return this._graphWrite(
+        inMemory.createEdge(node1, node2, edgeTable, attributes)
+      );
+    }
+    return this._graphWrite(
+      kuzuController.createEdge(
         node1,
         node2,
         edgeTable,
+        this._getGraphDirection(),
         attributes
-      );
-    }
-    return kuzuController.createEdge(
-      node1,
-      node2,
-      edgeTable,
-      this._getGraphDirection(),
-      attributes
+      )
     );
   }
 
@@ -473,13 +515,11 @@ class MainController {
   ) {
     const inMemory = this._getActiveInMemoryManager();
     if (!this._currentDatabasePersistent && inMemory) {
-      return inMemory.deleteEdge(
-        node1,
-        node2,
-        edgeTableName
-      );
+      return this._graphWrite(inMemory.deleteEdge(node1, node2, edgeTableName));
     }
-    return kuzuController.deleteEdge(node1, node2, edgeTableName, isDirected);
+    return this._graphWrite(
+      kuzuController.deleteEdge(node1, node2, edgeTableName, isDirected)
+    );
   }
 
   private async _updateEdge(
@@ -490,19 +530,18 @@ class MainController {
   ) {
     const inMemory = this._getActiveInMemoryManager();
     if (!this._currentDatabasePersistent && inMemory) {
-      return inMemory.updateEdge(
+      return this._graphWrite(
+        inMemory.updateEdge(node1, node2, edgeTableName, values)
+      );
+    }
+    return this._graphWrite(
+      kuzuController.updateEdge(
         node1,
         node2,
         edgeTableName,
-        values
-      );
-    }
-    return kuzuController.updateEdge(
-      node1,
-      node2,
-      edgeTableName,
-      values,
-      this._getGraphDirection()
+        values,
+        this._getGraphDirection()
+      )
     );
   }
 

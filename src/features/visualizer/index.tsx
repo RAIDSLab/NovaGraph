@@ -11,13 +11,22 @@ import { StoreProvider } from "./hooks/use-store";
 import CodeOutputDrawer from "./drawer";
 import BenchmarkTimingOverlay from "./benchmark-timing-overlay";
 import { ProductTour, VisualizerUiProvider } from "./user-guide";
+import ALL_ALGORITHMS from "./algorithms/implementations";
 
+import {
+  AiFrameHost,
+  isAiAssistAvailable,
+  LeaveWorkspaceDialog,
+} from "~/features/ai-assist";
 import { isBenchmarkTimingEnabled } from "~/igraph/benchmark-timing";
+import { perfExpose } from "~/lib/perf-probe";
 
 const Visualizer = observer(() => {
   const [store] = useState(() => new VisualizerStore());
 
   useEffect(() => {
+    perfExpose("store", store);
+    perfExpose("algorithms", ALL_ALGORITHMS);
     store.initialize();
     return () => store.cleanup();
   }, []);
@@ -43,7 +52,7 @@ const Visualizer = observer(() => {
           <Header />
           <div className="flex flex-row flex-1 [&>*]:h-[calc(100vh-64px)]">
             <AlgorithmSidebar />
-            <main className="flex flex-col w-full">
+            <main className="flex flex-col w-full min-w-0">
               <GraphRenderer className="relative flex-1 overflow-hidden" />
               <CodeOutputDrawer />
             </main>
@@ -51,6 +60,8 @@ const Visualizer = observer(() => {
           </div>
         </div>
         <ProductTour />
+        <AiFrameHost />
+        {isAiAssistAvailable() && <LeaveWorkspaceDialog />}
       </VisualizerUiProvider>
     </StoreProvider>
   );

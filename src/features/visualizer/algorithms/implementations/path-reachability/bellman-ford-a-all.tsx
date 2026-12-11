@@ -1,9 +1,11 @@
 import { useState } from "react";
 import { useDynamicRowHeight, type RowComponentProps } from "react-window";
+
 import { ClickableNodeLabel } from "../../components/clickable-node-label";
+import { PathTableHeader, PathTableRow } from "../../components/path-table";
+import { ReachSummary } from "../../components/reach-summary";
 import { VirtualizedListPanel } from "../../components/virtualized-list-panel";
 import { WhatThisMeansSection } from "../../components/what-this-means-section";
-
 import { createGraphAlgorithm, type GraphAlgorithmResult } from "../types";
 
 import InputComponent, {
@@ -16,9 +18,16 @@ import { bellmanFordAToAllSliceSteps } from "~/features/visualizer/layer-slice";
 
 export const bellmanFordAToAll =
   createGraphAlgorithm<BellmanFordAToAllOutputData>({
+    id: "bellman-ford-a-all",
     title: "Bellman-Ford (A to All)",
     description:
       "Finds the shortest path from one node to all other nodes, even with negative weights",
+    ai: {
+      questions: [
+        "Distances from one node to all others when some edge weights are negative",
+      ],
+      requires: { weighted: true },
+    },
     inputs: [
       createAlgorithmSelectInput({
         id: "bellman-ford-a-to-all-start-node",
@@ -41,7 +50,7 @@ function BellmanFordAToAll(
   const { source, weighted, paths } = props.data;
 
   const rowHeight = useDynamicRowHeight({
-    defaultRowHeight: 48,
+    defaultRowHeight: 44,
   });
 
   const showWeightsInput = createSwitchInput({
@@ -69,24 +78,41 @@ function BellmanFordAToAll(
       </p>
 
       {/* Paths */}
-      <div className="flex min-h-0 flex-1 flex-col gap-3 border-t border-t-border pt-3 isolate">
-        <div className="flex items-center justify-between">
-          <h3 className="shrink-0 font-semibold">Traversal Paths</h3>
-          <div className="flex gap-2">
-            <span className="text-sm">Show Weight:</span>
-            <InputComponent
-              input={showWeightsInput}
-              value={showWeight.value}
-              onChange={setShowWeight}
-            />
+      {/* Table, and on wide screens a summary in the space beside it. */}
+      <div className="flex min-h-0 flex-1 gap-6 border-t border-t-border pt-3">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 isolate">
+          <div className="flex items-center justify-between">
+            <h3 className="shrink-0 font-semibold">Traversal Paths</h3>
+            <div className="flex gap-2">
+              <span className="text-sm">Show Weight:</span>
+              <InputComponent
+                input={showWeightsInput}
+                value={showWeight.value}
+                onChange={setShowWeight}
+              />
+            </div>
           </div>
+          {paths.length === 0 ? (
+            <p className="text-sm text-typography-secondary">
+              No other node can be reached from{" "}
+              <ClickableNodeLabel label={source} variant="inline" /> along the
+              edge directions. Pick a start node with outgoing edges.
+            </p>
+          ) : (
+            <VirtualizedListPanel
+              rowComponent={BFSingleSourcePathRowComponent}
+              rowCount={paths.length + 1} // Top header row
+              rowHeight={rowHeight}
+              rowProps={{ showWeight: showWeight.value ?? false, paths }}
+            />
+          )}
         </div>
-        <VirtualizedListPanel
-            rowComponent={BFSingleSourcePathRowComponent}
-            rowCount={paths.length + 1} // Top header row
-            rowHeight={rowHeight}
-            rowProps={{ showWeight: showWeight.value ?? false, paths }}
+        {paths.length > 0 && (
+          <ReachSummary
+            paths={paths}
+            className="hidden w-80 shrink-0 flex-col gap-3 text-sm xl:flex"
           />
+        )}
       </div>
 
       <WhatThisMeansSection>
@@ -140,63 +166,20 @@ function BFSingleSourcePathRowComponent({
   showWeight: boolean;
   paths: BellmanFordAToAllOutputData["paths"];
 }>) {
-  // Top header row
   if (index === 0) {
     return (
-      <div
-        style={style}
-        className={`bg-tabdock min-w-0 grid grid-flow-col ${
-          showWeight ? "grid-cols-4" : "grid-cols-3"
-        }`}
-      >
-        <span className="font-semibold text-sm px-3 py-1.5">Target</span>
-        <span className="font-semibold text-sm px-3 py-1.5">Hops</span>
-        {showWeight && (
-          <span className="font-semibold text-sm px-3 py-1.5">Weight</span>
-        )}
-        <span className="font-semibold text-sm px-3 py-1.5">Shortest Path</span>
-      </div>
+      <PathTableHeader style={style} first="Target" showWeight={showWeight} />
     );
   }
 
   const path = paths[index - 1];
-
   return (
-    <div
+    <PathTableRow
       style={style}
-      className={`grid grid-flow-col ${
-        showWeight ? "grid-cols-4" : "grid-cols-3"
-      } not-odd:bg-neutral-low/50`}
-    >
-      <ClickableNodeLabel
-        label={path.target}
-        className="font-semibold px-3 py-1.5"
-      />
-      <span className="font-semibold px-3 py-1.5">{path.path.length}</span>
-
-      {showWeight && (
-        <span className="font-semibold px-3 py-1.5">
-          {path.weight !== undefined ? path.weight.toFixed(2) : "—"}
-        </span>
-      )}
-
-      {/* Nodes */}
-      <span
-        className={`flex gap-1 overflow-x-auto font-semibold px-3 py-1.5 ${
-          showWeight && "col-span-2"
-        }`}
-      >
-        {path.path.map((p, i) => (
-          <div key={`${index}-${i}-${p}`} className="flex items-center">
-            <ClickableNodeLabel
-              label={p}
-              variant="chip"
-              className="text-nowrap"
-            />
-            {i < path.path.length - 1 && <span>→</span>}
-          </div>
-        ))}
-      </span>
-    </div>
+      first={<ClickableNodeLabel label={path.target} />}
+      path={path.path}
+      weight={path.weight}
+      showWeight={showWeight}
+    />
   );
 }

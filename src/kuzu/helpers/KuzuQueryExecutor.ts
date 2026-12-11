@@ -17,6 +17,7 @@ import {
   processQueryResult,
 } from "./KuzuQueryResultExtractor";
 import type { ErrorQueryResult } from "./KuzuQueryResultExtractor.types";
+import { readGraphRefresh } from "./graph-refresh";
 
 import {
   type EdgeSchema,
@@ -29,7 +30,10 @@ import {
   PK_SCHEMA_TYPES,
 } from "~/features/visualizer/schema-inputs";
 
-export function validateSchemaPreflight(connection: Connection, query: string) {
+export function validateSchemaPreflight(
+  _connection: Connection,
+  query: string
+) {
   const schemaCreationPattern = /\b(?:CREATE NODE TABLE|CREATE REL TABLE)\b/i;
   if (!schemaCreationPattern.test(query)) {
     return;
@@ -38,75 +42,69 @@ export function validateSchemaPreflight(connection: Connection, query: string) {
   const tempDb = new kuzu.Database(":memory:");
   const tempConnection = new kuzu.Connection(tempDb);
 
-  const result = tempConnection.query(query);
-  const processed = processQueryResult(result);
+  try {
+    const result = tempConnection.query(query);
+    const processed = processQueryResult(result);
 
-  if (!processed.success) {
+    if (!processed.success) {
+      return;
+    }
+
+    const { nodeTables: tempNodeTables, edgeTables: tempEdgeTables } =
+      snapshotSchema(tempConnection);
+
+    const failedQueries: ErrorQueryResult[] = [];
+
+    // Validate node tables
+    for (const t of tempNodeTables) {
+      if (!PK_SCHEMA_TYPES.includes(t.primaryKeyType)) {
+        failedQueries.push({
+          success: false,
+          message: `Unsupported primary-key type ${t.primaryKeyType} for field "${t.primaryKey}" in table ${t.tableName}. Supported types are: ${PK_SCHEMA_TYPES.join(", ")}`,
+        });
+      }
+      for (const [field, type] of Object.entries(t.properties)) {
+        if (!NON_PK_SCHEMA_TYPES.includes(type)) {
+          failedQueries.push({
+            success: false,
+            message: `Unsupported non-primary key type ${type} for field "${field}" in table ${t.tableName}. Supported types are: ${NON_PK_SCHEMA_TYPES.join(", ")}`,
+          });
+        }
+      }
+    }
+
+    // Validate edge tables
+    for (const t of tempEdgeTables) {
+      if (!!t.primaryKey && !PK_SCHEMA_TYPES.includes(t.primaryKeyType)) {
+        failedQueries.push({
+          success: false,
+          message: `Unsupported primary-key type ${t.primaryKeyType} for field "${t.primaryKey}" in table ${t.tableName}. Supported types are: ${PK_SCHEMA_TYPES.join(", ")}`,
+        });
+      }
+      for (const [field, type] of Object.entries(t.properties)) {
+        if (!NON_PK_SCHEMA_TYPES.includes(type)) {
+          failedQueries.push({
+            success: false,
+            message: `Unsupported non-primary key type ${type} for field "${field}" in table ${t.tableName}. Supported types are: ${NON_PK_SCHEMA_TYPES.join(", ")}`,
+          });
+        }
+      }
+    }
+
+    if (failedQueries.length === 0) return;
+
+    return {
+      successQueries: [],
+      failedQueries,
+      success: false,
+      preserveGraph: true,
+      message: `Some queries failed. Check results for details.`,
+      colorMap: {},
+      resultType: "graph",
+    };
+  } finally {
     tempDb.close();
-    return;
   }
-
-  const { nodeTables: tempNodeTables, edgeTables: tempEdgeTables } =
-    snapshotGraphState(tempConnection);
-
-  const failedQueries: ErrorQueryResult[] = [];
-
-  // Validate node tables
-  for (const t of tempNodeTables) {
-    if (!PK_SCHEMA_TYPES.includes(t.primaryKeyType)) {
-      failedQueries.push({
-        success: false,
-        message: `Unsupported primary-key type ${t.primaryKeyType} for field "${t.primaryKey}" in table ${t.tableName}. Supported types are: ${PK_SCHEMA_TYPES.join(", ")}`,
-      });
-    }
-    for (const [field, type] of Object.entries(t.properties)) {
-      if (!NON_PK_SCHEMA_TYPES.includes(type)) {
-        failedQueries.push({
-          success: false,
-          message: `Unsupported non-primary key type ${type} for field "${field}" in table ${t.tableName}. Supported types are: ${NON_PK_SCHEMA_TYPES.join(", ")}`,
-        });
-      }
-    }
-  }
-
-  // Validate edge tables
-  for (const t of tempEdgeTables) {
-    if (!!t.primaryKey && !PK_SCHEMA_TYPES.includes(t.primaryKeyType)) {
-      failedQueries.push({
-        success: false,
-        message: `Unsupported primary-key type ${t.primaryKeyType} for field "${t.primaryKey}" in table ${t.tableName}. Supported types are: ${PK_SCHEMA_TYPES.join(", ")}`,
-      });
-    }
-    for (const [field, type] of Object.entries(t.properties)) {
-      if (!NON_PK_SCHEMA_TYPES.includes(type)) {
-        failedQueries.push({
-          success: false,
-          message: `Unsupported non-primary key type ${type} for field "${field}" in table ${t.tableName}. Supported types are: ${NON_PK_SCHEMA_TYPES.join(", ")}`,
-        });
-      }
-    }
-  }
-
-  tempDb.close();
-
-  const { nodes, edges, nodeTables, edgeTables } =
-    snapshotGraphState(connection);
-
-  return {
-    successQueries: [],
-    failedQueries,
-    success: failedQueries.length === 0,
-    message:
-      failedQueries.length === 0
-        ? `All queries succeeded`
-        : `Some queries failed. Check results for details.`,
-    nodes,
-    edges,
-    nodeTables,
-    edgeTables,
-    colorMap: {},
-    resultType: "graph",
-  };
 }
 
 // TODO: finish correct internal type of kuzu first
@@ -116,19 +114,10 @@ export function validateSchemaPreflight(connection: Connection, query: string) {
  * Snapshot the current state of the graph (nodes and relationships)
  * @returns {Object} Result with all nodes and relationships
  */
-// export function snapshotGraphState(connection: ConnectionSync) {
-export function snapshotGraphState(connection: any): {
-  nodes: GraphNode[];
-  edges: GraphEdge[];
+export function snapshotSchema(connection: any): {
   nodeTables: NodeSchema[];
   edgeTables: EdgeSchema[];
 } {
-  const nodesResult = connection.query(`MATCH (n) RETURN n`);
-  const nodes = parseNodesResult(nodesResult, connection);
-
-  const edgesResult = connection.query(`MATCH ()-[r]->() RETURN r`);
-  const edges = parseEdgesResult(edgesResult);
-
   const tablesResult = connection.query(getAllSchemaPropertiesQuery());
   const tablesWithoutProps = parseTablesResult(tablesResult);
 
@@ -165,5 +154,50 @@ export function snapshotGraphState(connection: any): {
     }
   }
 
+  return { edgeTables, nodeTables };
+}
+
+/**
+ * Full graph dump. Import, connect/switch, and unclassified Cypher use this.
+ * Known writes pass graphRefresh "none" or "schema" and must not call it.
+ */
+export function snapshotGraphState(connection: any): {
+  nodes: GraphNode[];
+  edges: GraphEdge[];
+  nodeTables: NodeSchema[];
+  edgeTables: EdgeSchema[];
+} {
+  const nodesResult = connection.query(`MATCH (n) RETURN n`);
+  const nodes = parseNodesResult(nodesResult, connection);
+
+  const edgesResult = connection.query(`MATCH ()-[r]->() RETURN r`);
+  const edges = parseEdgesResult(edgesResult);
+
+  const { nodeTables, edgeTables } = snapshotSchema(connection);
   return { nodes, edges, edgeTables, nodeTables };
+}
+
+export function snapshotForRefresh(
+  connection: any,
+  refresh: unknown
+): {
+  nodes: GraphNode[];
+  edges: GraphEdge[];
+  nodeTables: NodeSchema[];
+  edgeTables: EdgeSchema[];
+} {
+  const mode = readGraphRefresh(refresh);
+  if (mode === "none") {
+    return { nodes: [], edges: [], nodeTables: [], edgeTables: [] };
+  }
+  if (mode === "schema") {
+    const tables = snapshotSchema(connection);
+    return {
+      nodes: [],
+      edges: [],
+      nodeTables: tables.nodeTables,
+      edgeTables: tables.edgeTables,
+    };
+  }
+  return snapshotGraphState(connection);
 }

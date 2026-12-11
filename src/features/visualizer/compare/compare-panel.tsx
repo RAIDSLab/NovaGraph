@@ -64,6 +64,7 @@ export function ComparePanel({
   currentParamLabel,
   nodes,
   graphRevision,
+  currentGraphRevision = graphRevision,
   diffHighlight,
 }: {
   baseline: PreviousAlgorithmRun;
@@ -73,13 +74,16 @@ export function ComparePanel({
   currentParamLabel: string;
   nodes: GraphNode[];
   graphRevision: number;
+  currentGraphRevision?: number;
   diffHighlight: boolean;
 }) {
   const computation = useCompareComputation({
-    previousResponse: baseline.response,
+    previousSummary: baseline.summary,
     previousAlgorithm: baseline.algorithm,
+    previousRevisionMatches: baseline.graphRevision === graphRevision,
     currentResponse,
     currentAlgorithm,
+    currentRevisionMatches: currentGraphRevision === graphRevision,
     nodes,
   });
 

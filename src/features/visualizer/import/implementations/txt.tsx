@@ -22,6 +22,10 @@ import {
   parseNodesTxtToNodesCsv,
 } from "~/lib/parseEdgeListTxt";
 import { synthesizeNodesFromEdges } from "~/lib/synthesizeNodesFromEdges";
+import {
+  countTableRows,
+  refuseImportOverBudget,
+} from "~/features/visualizer/scale-budget";
 
 const validateNodesTxt = async (file: File | undefined) => {
   // nodes.txt is optional — nodes can be inferred from edges source/target
@@ -148,6 +152,11 @@ export const ImportTXT: ImportOption = {
       nodesFileName = "(inferred from edges)";
     }
 
+    refuseImportOverBudget(
+      countTableRows(nodesText),
+      countTableRows(edgesText)
+    );
+
     let databaseCreated = false;
     try {
       if (isPersistent) {
@@ -223,7 +232,9 @@ function TXTPreview() {
           onCheckedChange={setShowNodes}
         />
       </div>
-      <div className={`grid gap-4 w-full ${showNodes ? "grid-cols-2" : "grid-cols-1"}`}>
+      <div
+        className={`grid gap-4 w-full ${showNodes ? "grid-cols-2" : "grid-cols-1"}`}
+      >
         {showNodes && (
           <div className="flex flex-col items-center w-full">
             <SyntaxHighlighter
@@ -234,9 +245,13 @@ function TXTPreview() {
                 background: "transparent",
               }}
             >
-              {["# optional node attributes", "id name", "0 Alice", "1 Bob", "2 Carol"].join(
-                "\n"
-              )}
+              {[
+                "# optional node attributes",
+                "id name",
+                "0 Alice",
+                "1 Bob",
+                "2 Carol",
+              ].join("\n")}
             </SyntaxHighlighter>
             <p className="text-typography-primary mt-4 small-body">
               nodes.txt (optional)

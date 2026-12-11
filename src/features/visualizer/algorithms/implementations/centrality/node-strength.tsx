@@ -3,16 +3,23 @@ import { useMemo } from "react";
 import { ClickableNodeLabel } from "../../components/clickable-node-label";
 import { NodeScoreResultsPanel } from "../../components/node-score-results-panel";
 import { WhatThisMeansSection } from "../../components/what-this-means-section";
-
 import { createGraphAlgorithm, type GraphAlgorithmResult } from "../types";
 
 import type { StrengthCentralityOutputData } from "~/igraph/algorithms/Centrality/IgraphStrengthCentrality";
 
 export const nodeStrengthCentrality =
   createGraphAlgorithm<StrengthCentralityOutputData>({
+    id: "node-strength",
     title: "Node Strength",
     description:
       "Measures the sum of the weights of the edges connected to a node.",
+    ai: {
+      questions: [
+        "Rank nodes by the sum of their edge weights",
+        "Who has the strongest ties overall?",
+      ],
+      requires: { weighted: true },
+    },
     inputs: [],
     wasmFunction: async (igraphController, _) => {
       return await igraphController.strengthCentrality();
@@ -48,28 +55,28 @@ function NodeStrengthCentrality(
         </p>
 
         {top && (
-          <div className="flex flex-col gap-1.5 text-sm">
-            <div className="flex items-start justify-between gap-4">
+          <div className="flex flex-wrap gap-x-6 gap-y-1 text-sm">
+            <div className="flex min-w-0 items-baseline gap-1.5">
               <span className="text-typography-secondary">
                 Most Central Node:
               </span>
               <ClickableNodeLabel
                 label={top.node}
-                className="min-w-0 text-right font-medium break-words whitespace-normal"
+                className="min-w-0 font-medium break-words whitespace-normal"
               />
             </div>
-            <div className="flex items-start justify-between gap-4">
+            <div className="flex min-w-0 items-baseline gap-1.5">
               <span className="text-typography-secondary">
                 Max Centrality Score:
               </span>
-              <span className="min-w-0 text-right font-medium text-typography-primary break-words">
+              <span className="min-w-0 font-medium text-typography-primary break-words">
                 {top.score.toFixed(2)}
               </span>
             </div>
-            <div className="flex items-start justify-between gap-4">
+            <div className="flex min-w-0 items-baseline gap-1.5">
               <span className="text-typography-secondary">Nodes Analyzed:</span>
-              <span className="min-w-0 text-right font-medium text-typography-primary break-words">
-                {items.length}
+              <span className="min-w-0 font-medium text-typography-primary break-words">
+                {props.data.totalCount ?? items.length}
               </span>
             </div>
           </div>
@@ -80,6 +87,7 @@ function NodeStrengthCentrality(
         items={items}
         title="Centralities"
         scoreHeader="Centrality"
+        totalCount={props.data.totalCount}
       />
 
       <WhatThisMeansSection>
@@ -96,8 +104,9 @@ function NodeStrengthCentrality(
           </li>
           {top && (
             <li>
-              Top node is <ClickableNodeLabel label={top.node} variant="inline" />{" "}
-              with centrality of{" "}
+              Top node is{" "}
+              <ClickableNodeLabel label={top.node} variant="inline" /> with
+              centrality of{" "}
               <span className="font-medium">{top.score.toFixed(2)}</span>.
             </li>
           )}

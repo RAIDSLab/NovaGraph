@@ -15,4 +15,7 @@
 # import examples
 /src/features/visualizer/import/implementations/sample/
 
-docs/opt
+docs/
+
+# Local tests (not tracked). AI tests and evals live in ../ai-benchmark-test
+/dev/

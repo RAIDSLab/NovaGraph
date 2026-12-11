@@ -2,9 +2,14 @@
 import kuzu from "kuzu-wasm/sync";
 
 import {
+  checkQueryWithConnection,
+  type QueryCheck,
+} from "../helpers/check-query";
+import {
   queryResultColorMapExtraction,
   processQueryResult,
 } from "../helpers/KuzuQueryResultExtractor";
+import { withTruncationNote } from "../helpers/cap-query-rows";
 import {
   createSchemaQuery,
   createNodeQuery,
@@ -13,6 +18,7 @@ import {
   createEdgeSchemaQuery,
   createEdgeQuery,
   createNodeSchemaQuery,
+  matchEdgeQuery,
   updateEdgeQuery,
   updateNodeQuery,
   deleteEdgeQuery,
@@ -23,15 +29,37 @@ import type {
 } from "../helpers/KuzuQueryResultExtractor.types";
 import type Connection from "../types/kuzu_wasm_internal/connection";
 import {
-  snapshotGraphState,
+  snapshotForRefresh,
+  snapshotGraphState as readSnapshotGraphState,
   validateSchemaPreflight,
 } from "../helpers/KuzuQueryExecutor";
+import {
+  graphEdgesFromResult,
+  graphNodeFromResult,
+  patchCreatedNode,
+  patchDeletedNode,
+  patchUpdatedNode,
+  replaceEdgesBetween,
+} from "../helpers/graph-patch";
+import { readGraphRefresh, type GraphRefresh } from "../helpers/graph-refresh";
+import {
+  prepareCsvEdges,
+  prepareRecordEdges,
+  primaryKeyText,
+  storedFromFirst,
+} from "../helpers/edge-endpoints";
 import type Database from "../types/kuzu_wasm_internal/database";
 
 import { throwOnFailedQuery } from "./KuzuBaseService.util";
 
 import type { CompositeType } from "~/kuzu/types/KuzuDBTypes";
-import type { EdgeSchema, GraphNode } from "~/features/visualizer/types";
+import type {
+  EdgeSchema,
+  GraphEdge,
+  GraphNode,
+  GraphSnapshotState,
+  NodeSchema,
+} from "~/features/visualizer/types";
 import type { InputChangeResult } from "~/features/visualizer/inputs";
 import type { ColorMap } from "~/igraph/types";
 import {
@@ -39,6 +67,7 @@ import {
   PK_SCHEMA_TYPES,
 } from "~/features/visualizer/schema-inputs";
 import { normalizeEdgesCsvText } from "~/lib/resolveEdgeEndpoints";
+import { splitCsvFields, splitCsvRecords } from "~/lib/csv-fields";
 import { parseGraphML } from "~/lib/parseGraphML";
 import { parseGEXF } from "~/lib/parseGEXF";
 import type { GraphEdgeRecord } from "~/lib/parseGraphRecords";
@@ -73,10 +102,44 @@ type InitializedKuzuBaseService = KuzuBaseService & {
   initialized: true;
 };
 
+/** A node as a user would name it in a message: table and primary key. */
+function describeNode(node: GraphNode): string {
+  return `${node.tableName} ${JSON.stringify(String(node._primaryKeyValue))}`;
+}
+
+function edgeLabel(
+  node1: GraphNode,
+  node2: GraphNode,
+  tableName: string,
+  isDirected: boolean
+): string {
+  return isDirected
+    ? `The ${tableName} edge from ${describeNode(node1)} to ${describeNode(node2)}`
+    : `The ${tableName} edge between ${describeNode(node1)} and ${describeNode(node2)}`;
+}
+
+/** The directions (src → dst) in which at least one edge is stored. */
+function storedDirections(
+  node1: GraphNode,
+  node2: GraphNode,
+  stored: { forward: GraphEdge[]; backward: GraphEdge[] }
+): Array<[GraphNode, GraphNode]> {
+  const directions: Array<[GraphNode, GraphNode]> = [];
+  if (stored.forward.length > 0) directions.push([node1, node2]);
+  if (stored.backward.length > 0) directions.push([node2, node1]);
+  return directions;
+}
+
 export default abstract class KuzuBaseService {
   protected db: Database | null = null;
   protected connection: Connection | null = null;
   protected initialized: boolean = false;
+  graphSnapshotStateCache: GraphSnapshotState = {
+    nodes: [],
+    edges: [],
+    nodeTables: [],
+    edgeTables: [],
+  };
 
   constructor() {
     this.db = null;
@@ -94,7 +157,8 @@ export default abstract class KuzuBaseService {
   /**
    * Canonicalize node order for undirected edges to ensure a single stored direction.
    * For cross-table edges: sort by table name (lexicographically).
-   * For same-table edges: sort by primary key string value.
+   * For same-table edges: sort by primary key string value (the rule import
+   * uses too, see `edge-endpoints.ts`).
    * For directed graphs: preserve the original order.
    */
   protected canonicalizeNodesForEdge(
@@ -115,14 +179,64 @@ export default abstract class KuzuBaseService {
     }
 
     // Same-table: canonical order by primary key string representation
-    const pk1 = String(node1._primaryKeyValue);
-    const pk2 = String(node2._primaryKeyValue);
+    return storedFromFirst(
+      primaryKeyText(node1._primaryKeyValue),
+      primaryKeyText(node2._primaryKeyValue)
+    )
+      ? { src: node1, dst: node2 }
+      : { src: node2, dst: node1 };
+  }
 
-    if (pk1 <= pk2) {
-      return { src: node1, dst: node2 };
+  /**
+   * Where a new edge is stored from. Undirected edges take the canonical
+   * order unless the relationship table is declared the other way round
+   * (for example `FROM Tutor TO Student` written in the query editor), which
+   * Kùzu would refuse.
+   */
+  protected orientNewEdge(
+    node1: GraphNode,
+    node2: GraphNode,
+    edgeTable: EdgeSchema,
+    isDirected: boolean
+  ): { src: GraphNode; dst: GraphNode } {
+    const ordered = this.canonicalizeNodesForEdge(node1, node2, isDirected);
+    if (isDirected) return ordered;
+    const declared = (src: GraphNode, dst: GraphNode) =>
+      src.tableName === edgeTable.sourceTableName &&
+      dst.tableName === edgeTable.targetTableName;
+    if (
+      !declared(ordered.src, ordered.dst) &&
+      declared(ordered.dst, ordered.src)
+    ) {
+      return { src: ordered.dst, dst: ordered.src };
     }
+    return ordered;
+  }
 
-    return { src: node2, dst: node1 };
+  /**
+   * The stored `edgeTableName` edges between two nodes in each direction an
+   * edit has to cover: from node1 to node2 and, on an undirected graph, from
+   * node2 to node1. Reading both directions makes edits independent of the
+   * order an edge was stored in (import, editor, or a query).
+   */
+  protected async readEdgesBetween(
+    node1: GraphNode,
+    node2: GraphNode,
+    edgeTableName: string,
+    isDirected: boolean
+  ): Promise<{ forward: GraphEdge[]; backward: GraphEdge[] }> {
+    const read = async (src: GraphNode, dst: GraphNode) =>
+      graphEdgesFromResult(
+        await throwOnFailedQuery(
+          await this.executeQuery(matchEdgeQuery(src, dst, edgeTableName), {
+            graphRefresh: "none",
+          })
+        )
+      );
+    const forward = await read(node1, node2);
+    const backward =
+      isDirected || node1.id === node2.id ? [] : await read(node2, node1);
+    return { forward, backward };
   }
 
   snapshotGraphState() {
@@ -134,7 +248,7 @@ export default abstract class KuzuBaseService {
         edgeTables: [],
       };
     }
-    return snapshotGraphState(this.connection);
+    return readSnapshotGraphState(this.connection);
   }
 
   /**
@@ -158,11 +272,20 @@ export default abstract class KuzuBaseService {
   }
 
   /**
+   * Check one statement against the current schema without running it
+   * (parse, bind and plan with `prepare`). See `checkQueryWithConnection`.
+   */
+  checkQuery(query: string): QueryCheck | Promise<QueryCheck> {
+    this.checkInitialization();
+    return checkQueryWithConnection(this.connection!, query);
+  }
+
+  /**
    * Execute a Cypher query and process the results
    * @param {string} query - The Cypher query to execute
    * @returns {Object} - Query execution result object
    */
-  executeQuery(query: string): any {
+  executeQuery(query: string, options?: { graphRefresh?: GraphRefresh }): any {
     this.checkInitialization();
 
     if (!query.trim()) {
@@ -173,6 +296,8 @@ export default abstract class KuzuBaseService {
     const successQueries: SuccessQueryResult[] = [];
     const failedQueries: ErrorQueryResult[] = [];
     let allSuccess = true;
+    let truncated = false;
+    let truncatedTotal = 0;
     let colorMap: ColorMap = {};
     let resultType = "graph";
 
@@ -188,6 +313,13 @@ export default abstract class KuzuBaseService {
       const queryResult = processQueryResult(currentResult);
       if (queryResult.success) {
         successQueries.push(queryResult);
+        if (queryResult.truncated) {
+          truncated = true;
+          truncatedTotal = Math.max(
+            truncatedTotal,
+            queryResult.totalCount ?? 0
+          );
+        }
       } else {
         allSuccess = false;
         failedQueries.push(queryResult);
@@ -203,9 +335,12 @@ export default abstract class KuzuBaseService {
       }
     }
 
-    // Get snapshot set to nodes and edges
-    const { nodes, edges, nodeTables, edgeTables } = snapshotGraphState(
-      this.connection
+    const refresh = readGraphRefresh(options?.graphRefresh);
+    const incoming =
+      refresh === "none" ? {} : snapshotForRefresh(this.connection, refresh);
+    const { nodes, edges, nodeTables, edgeTables } = this.applyGraphRefresh(
+      refresh,
+      incoming
     );
 
     // Gracefully close the query result object
@@ -215,9 +350,13 @@ export default abstract class KuzuBaseService {
       successQueries: successQueries,
       failedQueries: failedQueries,
       success: allSuccess,
-      message: allSuccess
-        ? `All queries succeeded`
-        : `Some queries failed. Check results for details.`,
+      message: withTruncationNote(
+        allSuccess
+          ? `All queries succeeded`
+          : `Some queries failed. Check results for details.`,
+        truncated,
+        truncatedTotal
+      ),
       nodes: nodes,
       edges: edges,
       nodeTables,
@@ -250,7 +389,9 @@ export default abstract class KuzuBaseService {
       properties,
       relInfo
     );
-    return throwOnFailedQuery(this.executeQuery(query));
+    return throwOnFailedQuery(
+      this.executeQuery(query, { graphRefresh: "schema" })
+    );
   }
 
   createNodeSchema(
@@ -271,7 +412,9 @@ export default abstract class KuzuBaseService {
       properties,
       relInfo
     );
-    return throwOnFailedQuery(this.executeQuery(query));
+    return throwOnFailedQuery(
+      this.executeQuery(query, { graphRefresh: "schema" })
+    );
   }
 
   async createNode(
@@ -296,7 +439,16 @@ export default abstract class KuzuBaseService {
     }
 
     const query = createNodeQuery(tableName, processedProperties);
-    return throwOnFailedQuery(this.executeQuery(query));
+    const executed = this.executeQuery(query, { graphRefresh: "none" });
+    return throwOnFailedQuery(
+      this.finishGraphPatch(executed, (cache, value) => {
+        const created = graphNodeFromResult(value, {
+          tableName,
+          primaryKey: this.primaryKeyFor(tableName),
+        });
+        return created ? patchCreatedNode(cache, created) : cache;
+      })
+    );
   }
 
   async updateNode(
@@ -318,12 +470,26 @@ export default abstract class KuzuBaseService {
     }
 
     const query = updateNodeQuery(node, processedValues);
-    return throwOnFailedQuery(this.executeQuery(query));
+    const executed = this.executeQuery(query, { graphRefresh: "none" });
+    return throwOnFailedQuery(
+      this.finishGraphPatch(executed, (cache, value) =>
+        patchUpdatedNode(
+          cache,
+          node.id,
+          graphNodeFromResult(value, {
+            tableName: node.tableName,
+            primaryKey: node._primaryKey,
+          })
+        )
+      )
+    );
   }
 
   findPrimaryKey(tableName: string) {
     const query = findPrimaryKeyQuery(tableName);
-    return throwOnFailedQuery(this.executeQuery(query));
+    return throwOnFailedQuery(
+      this.executeQuery(query, { graphRefresh: "none" })
+    );
   }
 
   deleteNode(node: GraphNode) {
@@ -332,7 +498,12 @@ export default abstract class KuzuBaseService {
       node._primaryKey,
       node._primaryKeyValue
     );
-    return throwOnFailedQuery(this.executeQuery(query));
+    const executed = this.executeQuery(query, { graphRefresh: "none" });
+    return throwOnFailedQuery(
+      this.finishGraphPatch(executed, (cache) =>
+        patchDeletedNode(cache, node.id)
+      )
+    );
   }
 
   createEdgeSchema(
@@ -349,7 +520,9 @@ export default abstract class KuzuBaseService {
       isDirected,
       relationshipType
     );
-    return throwOnFailedQuery(this.executeQuery(query));
+    return throwOnFailedQuery(
+      this.executeQuery(query, { graphRefresh: "schema" })
+    );
   }
 
   async createEdge(
@@ -376,29 +549,89 @@ export default abstract class KuzuBaseService {
       }
     }
 
-    const { src, dst } = this.canonicalizeNodesForEdge(
+    const tableName = edgeTable.tableName;
+    const { forward, backward } = await this.readEdgesBetween(
       node1,
       node2,
+      tableName,
       isDirected
     );
+    if (forward.length + backward.length > 0) {
+      throw new Error(
+        `${edgeLabel(node1, node2, tableName, isDirected)} already exists. A relationship table holds one edge per pair of nodes; edit the existing edge instead.`
+      );
+    }
 
-    const query = createEdgeQuery(src, dst, edgeTable, isDirected, processedAttributes);
-    return throwOnFailedQuery(this.executeQuery(query));
+    const { src, dst } = this.orientNewEdge(
+      node1,
+      node2,
+      edgeTable,
+      isDirected
+    );
+    const query = createEdgeQuery(
+      src,
+      dst,
+      edgeTable,
+      isDirected,
+      processedAttributes
+    );
+    const executed = await throwOnFailedQuery(
+      await this.executeQuery(query, { graphRefresh: "none" })
+    );
+    const created = graphEdgesFromResult(executed);
+    if (created.length === 0) {
+      throw new Error(
+        `No edge was created: ${describeNode(src)} or ${describeNode(dst)} is no longer in the database.`
+      );
+    }
+    return this.finishGraphPatch(executed, (cache) =>
+      replaceEdgesBetween(
+        cache,
+        { a: node1.id, b: node2.id, tableName, directed: isDirected },
+        created
+      )
+    );
   }
 
-  deleteEdge(
+  async deleteEdge(
     node1: GraphNode,
     node2: GraphNode,
     edgeTableName: string,
     isDirected: boolean
   ) {
-    const { src, dst } = this.canonicalizeNodesForEdge(
+    const stored = await this.readEdgesBetween(
       node1,
       node2,
+      edgeTableName,
       isDirected
     );
-    const query = deleteEdgeQuery(src, dst, edgeTableName, isDirected);
-    return throwOnFailedQuery(this.executeQuery(query));
+    const directions = storedDirections(node1, node2, stored);
+    if (directions.length === 0) {
+      throw new Error(
+        `${edgeLabel(node1, node2, edgeTableName, isDirected)} is not in the database. Reload the graph to see its current edges.`
+      );
+    }
+
+    let executed;
+    for (const [src, dst] of directions) {
+      executed = await throwOnFailedQuery(
+        await this.executeQuery(deleteEdgeQuery(src, dst, edgeTableName), {
+          graphRefresh: "none",
+        })
+      );
+    }
+    return this.finishGraphPatch(executed, (cache) =>
+      replaceEdgesBetween(
+        cache,
+        {
+          a: node1.id,
+          b: node2.id,
+          tableName: edgeTableName,
+          directed: isDirected,
+        },
+        []
+      )
+    );
   }
 
   async updateEdge(
@@ -422,20 +655,103 @@ export default abstract class KuzuBaseService {
       }
     }
 
-    const { src, dst } = this.canonicalizeNodesForEdge(
+    const stored = await this.readEdgesBetween(
       node1,
       node2,
-      isDirected
-    );
-
-    const query = updateEdgeQuery(
-      src,
-      dst,
       edgeTableName,
-      processedValues,
       isDirected
     );
-    return throwOnFailedQuery(this.executeQuery(query));
+    const directions = storedDirections(node1, node2, stored);
+    if (directions.length === 0) {
+      throw new Error(
+        `${edgeLabel(node1, node2, edgeTableName, isDirected)} is not in the database. Reload the graph to see its current edges.`
+      );
+    }
+
+    // SET returns every edge it changed, so the cache takes exactly those.
+    const updated: GraphEdge[] = [];
+    let executed;
+    for (const [src, dst] of directions) {
+      executed = await throwOnFailedQuery(
+        await this.executeQuery(
+          updateEdgeQuery(src, dst, edgeTableName, processedValues),
+          { graphRefresh: "none" }
+        )
+      );
+      updated.push(...graphEdgesFromResult(executed));
+    }
+    return this.finishGraphPatch(executed, (cache) =>
+      replaceEdgesBetween(
+        cache,
+        {
+          a: node1.id,
+          b: node2.id,
+          tableName: edgeTableName,
+          directed: isDirected,
+        },
+        updated
+      )
+    );
+  }
+
+  protected primaryKeyFor(tableName: string): string {
+    return (
+      this.graphSnapshotStateCache.nodeTables.find(
+        (table) => table.tableName === tableName
+      )?.primaryKey ?? "id"
+    );
+  }
+
+  protected applyGraphRefresh(
+    refresh: GraphRefresh,
+    incoming: {
+      nodes?: GraphNode[];
+      edges?: GraphEdge[];
+      nodeTables?: NodeSchema[];
+      edgeTables?: EdgeSchema[];
+    }
+  ): GraphSnapshotState {
+    if (refresh === "none") {
+      return this.graphSnapshotStateCache;
+    }
+    if (refresh === "schema") {
+      this.graphSnapshotStateCache = {
+        ...this.graphSnapshotStateCache,
+        nodeTables: incoming.nodeTables ?? [],
+        edgeTables: incoming.edgeTables ?? [],
+      };
+      return this.graphSnapshotStateCache;
+    }
+    this.graphSnapshotStateCache = {
+      ...this.graphSnapshotStateCache,
+      nodes: incoming.nodes ?? [],
+      edges: incoming.edges ?? [],
+      nodeTables: incoming.nodeTables ?? [],
+      edgeTables: incoming.edgeTables ?? [],
+    };
+    return this.graphSnapshotStateCache;
+  }
+
+  protected finishGraphPatch<T>(
+    result: T,
+    patch: (cache: GraphSnapshotState, value: any) => GraphSnapshotState
+  ): T {
+    const apply = (value: any) => {
+      if (!value?.success) return value;
+      const next = patch(this.graphSnapshotStateCache, value);
+      this.graphSnapshotStateCache = next;
+      return {
+        ...value,
+        nodes: next.nodes,
+        edges: next.edges,
+        nodeTables: next.nodeTables,
+        edgeTables: next.edgeTables,
+      };
+    };
+    if (isPromiseLike(result as MaybePromise<unknown>)) {
+      return (result as Promise<unknown>).then(apply) as T;
+    }
+    return apply(result);
   }
 
   getAllSchemaProperties() {
@@ -477,17 +793,13 @@ export default abstract class KuzuBaseService {
     // Normalize endpoint aliases (id1/id2, from/to, 1/2, …) to source/target
     edgesText = normalizeEdgesCsvText(edgesText);
 
-    // Parse CSV to get structure
-    const nodesLines = nodesText.trim().split("\n");
-    const edgesLines = edgesText.trim().split("\n");
-
     // Parse node CSV header to get all columns
-    const nodesHeader = nodesLines[0].trim();
-    const nodeColumns = nodesHeader.split(",").map((col) => col.trim());
+    const nodesHeader = splitCsvRecords(nodesText.trim())[0]?.trim() ?? "";
+    const nodeColumns = splitCsvFields(nodesHeader).map((col) => col.trim());
 
     // Parse edge CSV header
-    const edgesHeader = edgesLines[0].trim();
-    const edgeColumns = edgesHeader.split(",").map((col) => col.trim());
+    const edgesHeader = splitCsvRecords(edgesText.trim())[0]?.trim() ?? "";
+    const edgeColumns = splitCsvFields(edgesHeader).map((col) => col.trim());
 
     const virtualFS = isVirtualCapableService(this) ? this : null;
     const fs = virtualFS ? null : this.getFileSystem();
@@ -526,53 +838,6 @@ export default abstract class KuzuBaseService {
 
     // Write node file to virtual file system as-is
     await writeFile(nodesPath, nodesText);
-
-    // For edges, pre-canonicalize (source, target) for undirected graphs to avoid duplicates
-    let edgesContentToWrite = edgesText;
-    if (!isDirected) {
-      const [headerLine, ...dataLines] = edgesLines;
-      const headerCols = headerLine.split(",").map((c) => c.trim());
-      const sourceIdx = headerCols.indexOf("source");
-      const targetIdx = headerCols.indexOf("target");
-
-      if (sourceIdx === -1 || targetIdx === -1) {
-        throw new Error(
-          "[CSV Import] Edges CSV header must contain 'source' and 'target' columns for undirected graphs"
-        );
-      }
-
-      const seenPairs = new Set<string>();
-      const canonicalDataLines = dataLines
-        .map((line) => {
-          const parts = line.split(",");
-          if (parts.length <= Math.max(sourceIdx, targetIdx)) {
-            return null;
-          }
-          const rawSource = parts[sourceIdx];
-          const rawTarget = parts[targetIdx];
-
-          const s = rawSource.trim();
-          const t = rawTarget.trim();
-
-          const [canonSource, canonTarget] =
-            s <= t ? [rawSource, rawTarget] : [rawTarget, rawSource];
-
-          parts[sourceIdx] = canonSource;
-          parts[targetIdx] = canonTarget;
-
-          const key = `${canonSource}::${canonTarget}`;
-          if (seenPairs.has(key)) {
-            return null;
-          }
-          seenPairs.add(key);
-          return parts.join(",");
-        })
-        .filter((line): line is string => line !== null);
-
-      edgesContentToWrite = [headerLine, ...canonicalDataLines].join("\n");
-    }
-
-    await writeFile(edgesPath, edgesContentToWrite);
 
     try {
       // Infer column types by using LOAD FROM to scan the CSV
@@ -652,6 +917,21 @@ export default abstract class KuzuBaseService {
       );
       throwOnFailedQuery(await this.executeQuery(copyNodesQuery));
 
+      // Edges are written once the key type is known: endpoints are ordered
+      // (undirected) and deduplicated by the value Kùzu reads, so `"Z"` and
+      // `Z`, or `007` and `7` in an integer key, are the same node.
+      const preparedEdges = prepareCsvEdges(
+        edgesText,
+        primaryKeyType,
+        isDirected
+      );
+      if (preparedEdges.skipped > 0) {
+        console.warn(
+          `[CSV Import] Skipped ${preparedEdges.skipped} edge(s) repeating an endpoint pair; a relationship table holds one edge per pair.`
+        );
+      }
+      await writeFile(edgesPath, preparedEdges.text);
+
       // Create edge table schema using CREATE REL TABLE syntax
       const edgeAttributeColumns = edgeColumns.filter(
         (col) => col !== "source" && col !== "target"
@@ -717,12 +997,12 @@ export default abstract class KuzuBaseService {
       throwOnFailedQuery(await this.executeQuery(edgeTableQuery));
 
       // Load edges using COPY FROM for direct table loading
-        const copyEdgesQuery = `COPY ${edgeTableName} FROM '${edgesPath}' (header = true)`;
+      const copyEdgesQuery = `COPY ${edgeTableName} FROM '${edgesPath}' (header = true)`;
 
-        console.log(
+      console.log(
         `[CSV Import] Loading edges with COPY FROM (isDirected=${isDirected}): ${copyEdgesQuery}`
-        );
-        throwOnFailedQuery(await this.executeQuery(copyEdgesQuery));
+      );
+      throwOnFailedQuery(await this.executeQuery(copyEdgesQuery));
 
       const graphState = await this.snapshotGraphState();
 
@@ -860,56 +1140,6 @@ export default abstract class KuzuBaseService {
 
     await writeFile(nodesPath, JSON.stringify(normalizedNodes));
 
-    let edgesToWrite: GraphEdgeRecord[] = edgesData;
-    if (!isDirected) {
-      const seenPairs = new Set<string>();
-      edgesToWrite = edgesData
-        .map((edge): GraphEdgeRecord | null => {
-          if (
-            typeof edge !== "object" ||
-            edge === null ||
-            !("from" in edge) ||
-            !("to" in edge)
-          ) {
-            return null;
-          }
-
-          const from = String(edge.from);
-          const to = String(edge.to);
-          const [canonFrom, canonTo] = from <= to ? [from, to] : [to, from];
-          const key = `${canonFrom}::${canonTo}`;
-          if (seenPairs.has(key)) {
-            return null;
-          }
-          seenPairs.add(key);
-
-          const extraProps = Object.fromEntries(
-            Object.entries(edge).filter(([k]) => k !== "from" && k !== "to")
-          );
-
-          return {
-            from: canonFrom,
-            to: canonTo,
-            ...extraProps,
-          };
-        })
-        .filter((edge): edge is GraphEdgeRecord => edge !== null);
-    }
-
-    // Normalize edge attribute keys
-    const normalizedEdges = edgesToWrite.map((edge) => {
-      const row: Record<string, unknown> = {
-        from: edge.from,
-        to: edge.to,
-      };
-      for (const key of edgePropertiesUnique) {
-        row[key] = key in edge ? edge[key] : null;
-      }
-      return row;
-    });
-
-    await writeFile(edgesPath, JSON.stringify(normalizedEdges));
-
     try {
       try {
         throwOnFailedQuery(await this.executeQuery("INSTALL json"));
@@ -967,6 +1197,31 @@ export default abstract class KuzuBaseService {
 
       const copyNodesQuery = `COPY ${nodeTableName} FROM '${nodesPath}'`;
       throwOnFailedQuery(await this.executeQuery(copyNodesQuery));
+
+      // Edges are written once the key type is known: endpoints are ordered
+      // (undirected) and deduplicated by the value Kùzu reads.
+      const preparedEdges = prepareRecordEdges(
+        edgesData,
+        inferredTypes[primaryKeyColumn] ?? "STRING",
+        isDirected
+      );
+      if (preparedEdges.skipped > 0) {
+        console.warn(
+          `${logPrefix} Skipped ${preparedEdges.skipped} edge(s) repeating an endpoint pair; a relationship table holds one edge per pair.`
+        );
+      }
+      // Normalize edge attribute keys
+      const normalizedEdges = preparedEdges.edges.map((edge) => {
+        const row: Record<string, unknown> = {
+          from: edge.from,
+          to: edge.to,
+        };
+        for (const key of edgePropertiesUnique) {
+          row[key] = key in edge ? edge[key] : null;
+        }
+        return row;
+      });
+      await writeFile(edgesPath, JSON.stringify(normalizedEdges));
 
       const inferredEdgeTypes: Record<string, string> = {};
       if (edgePropertiesUnique.length > 0) {

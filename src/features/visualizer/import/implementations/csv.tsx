@@ -28,10 +28,15 @@ import {
 } from "~/igraph/benchmark-timing";
 import { synthesizeNodesFromEdges } from "~/lib/synthesizeNodesFromEdges";
 import {
+  countTableRows,
+  refuseImportOverBudget,
+} from "~/features/visualizer/scale-budget";
+import {
   EDGE_ENDPOINT_ALIAS_HELP,
   normalizeEdgesCsvText,
   resolveEndpointColumns,
 } from "~/lib/resolveEdgeEndpoints";
+import { splitCsvFields, splitCsvRecords } from "~/lib/csv-fields";
 
 const validateNodes = async (file: File | undefined) => {
   // nodes.csv is optional — nodes can be inferred from edges source/target
@@ -39,7 +44,9 @@ const validateNodes = async (file: File | undefined) => {
 
   try {
     const text = await file.text();
-    const lines = text.trim().split("\n");
+    // Quote-aware, matching Kùzu's COPY: commas and line breaks inside
+    // "quoted" fields do not split.
+    const lines = splitCsvRecords(text.trim());
 
     // Check lines has at least two lines (one header and 1 node)
     if (lines.length < 2) {
@@ -52,7 +59,7 @@ const validateNodes = async (file: File | undefined) => {
 
     // Check header - now supports multiple columns
     const header = lines[0].trim();
-    const columns = header.split(",").map((col) => col.trim());
+    const columns = splitCsvFields(header).map((col) => col.trim());
 
     if (columns.length === 0) {
       return {
@@ -65,7 +72,7 @@ const validateNodes = async (file: File | undefined) => {
     const expectedColumns = columns.length;
     const isValid = lines
       .slice(1)
-      .every((line) => line.split(",").length === expectedColumns);
+      .every((line) => splitCsvFields(line).length === expectedColumns);
 
     if (!isValid) {
       return {
@@ -93,7 +100,9 @@ const validateEdges = async (file: File | undefined) => {
 
   try {
     const text = await file.text();
-    const lines = text.trim().split("\n");
+    // Quote-aware, matching Kùzu's COPY: commas and line breaks inside
+    // "quoted" fields do not split.
+    const lines = splitCsvRecords(text.trim());
 
     if (lines.length < 2) {
       return {
@@ -105,7 +114,7 @@ const validateEdges = async (file: File | undefined) => {
 
     // Check header — accept common endpoint aliases
     const header = lines[0].trim();
-    const columns = header.split(",").map((col) => col.trim());
+    const columns = splitCsvFields(header).map((col) => col.trim());
     try {
       resolveEndpointColumns(columns);
     } catch (error) {
@@ -122,7 +131,7 @@ const validateEdges = async (file: File | undefined) => {
     const validLength = columns.length;
     const isValid = lines
       .slice(1)
-      .every((line) => line.split(",").length === validLength);
+      .every((line) => splitCsvFields(line).length === validLength);
 
     if (!isValid) {
       return {
@@ -224,14 +233,25 @@ export const ImportCSV: ImportOption = {
       nodesFileName = "(inferred from edges)";
     }
 
+    refuseImportOverBudget(
+      countTableRows(nodesText),
+      countTableRows(edgesText)
+    );
+
     let databaseCreated = false;
     try {
       if (isPersistent) {
-        await controller.db.createDatabase(databaseName, { isDirected: directed, persistent: true });
+        await controller.db.createDatabase(databaseName, {
+          isDirected: directed,
+          persistent: true,
+        });
         databaseCreated = true;
         await controller.db.connectToDatabase(databaseName);
       } else {
-        await controller.db.createDatabase(databaseName, { isDirected: directed, persistent: false });
+        await controller.db.createDatabase(databaseName, {
+          isDirected: directed,
+          persistent: false,
+        });
         databaseCreated = true;
       }
 

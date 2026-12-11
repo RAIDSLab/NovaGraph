@@ -3,7 +3,11 @@ import type {
   GraphModule,
   KuzuToIgraphParseResult,
 } from "../../types";
-import { createMapIdBack, mapColorMapIds } from "../../utils/mapIdBack";
+import {
+  createMapIdBack,
+  mapColorMapIds,
+  symmetrizeEdgeKeys,
+} from "../../utils/mapIdBack";
 
 import type { GraphNode } from "~/features/visualizer/types";
 import { runTimedIgraphAlgorithm } from "~/igraph/utils/runIgraphAlgo";
@@ -31,12 +35,15 @@ function _parseResult(
 
   return {
     mode,
-    colorMap: mapColorMapIds(colorMap, mapIdBack),
+    colorMap: symmetrizeEdgeKeys(mapColorMapIds(colorMap, mapIdBack)),
     data: {
       algorithm: data.algorithm,
       k: data.k,
       max_coreness: data.max_coreness,
-      cores: data.cores.map((core) => mapLabelBack(core)),
+      // filter() also drops holes in case an older WASM returns a sparse array.
+      cores: data.cores
+        .filter((core) => core != null)
+        .map((core) => mapLabelBack(core)),
     },
   };
 }

@@ -79,8 +79,14 @@ The script asks for a Kuzu mode, then a service and action:
 
 - **Service:** `novagraph-dev` (development) or `novagraph-prod` (production)
 - **Action:** `run`, `build`, or `rebuild`
+- **Benchmark timing:** off or on
+- **AI assist:** off (default) or on
 
 Development is served at `http://localhost:5173`. Production is served at `http://localhost:3000`.
+
+With AI assist on, the AI settings page is served on its own port, `http://localhost:5174` (development) or `http://localhost:3001` (production), and both origins are built into the bundles. To serve under other host names, set `APP_ORIGIN` and `AI_FRAME_ORIGIN` before running the script. Switching AI assist on or off for production needs `build` or `rebuild`, not `run`. See [ai-frame/README.md](ai-frame/README.md).
+
+AI settings also offer **Local CLI**: a command-line agent installed and signed in on the user's computer (Claude Code `claude`, Codex `codex` or Antigravity `agy`) instead of an API key. The user does not need this repository: the AI settings page serves a self-contained bridge script and shows the command that downloads and starts it with Node.js. See [Local CLI bridge](ai-frame/README.md#local-cli-bridge).
 
 ### Manual Docker build
 
@@ -114,12 +120,37 @@ docker build -t novagraph-prod --target=production \
 docker run -it -p 3000:3000 novagraph-prod
 ```
 
+With AI assist, pass both origins at build time and publish the second port:
+
+```bash
+docker build -t novagraph-prod --target=production \
+  --build-arg APP_ORIGIN=http://localhost:3000 \
+  --build-arg AI_FRAME_ORIGIN=http://localhost:3001 .
+
+docker run -it -p 3000:3000 -p 3001:3001 novagraph-prod
+```
+
 ### Local development (without Docker)
 
 ```bash
 npm install
 npm run dev
 ```
+
+### AI assist tests
+
+The AI assist unit tests, model evaluations and their results live in a separate local folder next to this repository, `../ai-benchmark-test`. It reuses this repository's `node_modules` through a link, so install dependencies here and run its commands from there:
+
+| Command (in `../ai-benchmark-test`) | Coverage |
+| --- | --- |
+| `npm test` | AI assist and generated-algorithm unit tests with mocked providers: orchestration, frame contract, query checks, lifecycle, privacy, results, history, robustness, plan mode, and generated algorithms against igraph. |
+| `npm run eval` | Validates fixtures and executable references offline. Set `AI_EVAL_PROVIDER` and `AI_EVAL_MODEL` to run per-case model evaluation. |
+| `npm run real` | Checks the endpoint and models, runs the offline checks, then every suite for every model, and files the reports. `npm run real -- --help` lists the options. |
+| `npm run compare` | Runs the 11 paired workspace questions, 36 Cypher questions and five dependent workflows for the two pinned Ollama models. |
+
+The evaluation groups questions into built-in algorithm selection (`BA`), Cypher generation (`CY`), custom algorithm generation (`CA`), routing boundaries (`OT01–OT04`), and result requests (`OT05–OT07`). Use `npm run real -- --list` to see the codes or `--cases BA03,CY15,CA02,OT01` to select questions. The main Cypher questions run on three fixed OpenFlights slices. Algorithm tasks use OpenFlights projections and the Zachary karate club network. [Case catalog](docs/AI_EVAL_CASES.md)
+
+Each model writes one JSON report per round under `ai-eval/results/rules-vNN-format-vNN/`, indexed in `ai-eval/results/README.md`. Its category metrics and case records follow execution order across both graph fixtures. Run `npm run review -- <run.json>` to export its review sheet. Fill in the TSV's `manual` and `manual_note` columns and run `npm run review -- <run.json>` to produce the final review report.
 
 ### Kuzu configuration
 

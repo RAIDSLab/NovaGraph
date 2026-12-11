@@ -1,5 +1,5 @@
 import { ChevronDown, ChevronRight, X } from "lucide-react";
-import { useState } from "react";
+import { Fragment, useState } from "react";
 
 import type { GraphEdge, GraphNode, NodeSchema } from "../../types";
 
@@ -19,15 +19,18 @@ import {
   CardAction,
   CardContent,
   CardDescription,
-  CardFooter,
   CardHeader,
   CardTitle,
 } from "~/components/ui/card";
+
+/** Attributes listed on the card before "Attributes" is expanded. */
+const MAX_PREVIEW_ATTRIBUTES = 4;
 
 export default function NodeMetadata({
   node,
   nodeSchema,
   outgoingEdges,
+  degree,
   directed,
   onClose,
   className,
@@ -35,17 +38,25 @@ export default function NodeMetadata({
   node: GraphNode;
   nodeSchema: NodeSchema;
   outgoingEdges: [GraphNode, GraphEdge][];
+  /** Every edge touching the node, in either direction. */
+  degree: number;
   directed: boolean;
   onClose: () => void;
   className?: string;
 }) {
   const [isAttributeExpanded, setIsAttributeExpanded] = useState(false);
   const [isEdgesExpanded, setIsEdgesExpanded] = useState(false);
+  const previewAttributes = Object.entries(node.attributes ?? {})
+    .filter(
+      ([, value]) => value !== null && value !== undefined && value !== ""
+    )
+    .slice(0, MAX_PREVIEW_ATTRIBUTES)
+    .map(([key, value]) => [key, String(value)] as const);
 
   return (
     <Card
       className={cn(
-        "absolute bottom-14 right-14 w-74 max-h-3/5 z-50 flex flex-col",
+        "absolute bottom-18 right-4 w-74 max-h-3/5 z-50 flex flex-col",
         className
       )}
     >
@@ -54,15 +65,36 @@ export default function NodeMetadata({
           Node {String(node._primaryKeyValue)}
         </CardTitle>
         <CardDescription className="truncate">
-          View and edit details to a node
+          {node.tableName} · {degree.toLocaleString()}{" "}
+          {degree === 1 ? "edge" : "edges"}
         </CardDescription>
-        <CardAction>
-          <Button variant="ghost" onClick={onClose} size="sm">
+        <CardAction className="flex items-center">
+          <DeleteNodeButton node={node} onClose={onClose} />
+          <Button
+            variant="ghost"
+            onClick={onClose}
+            size="sm"
+            title="Close"
+            aria-label="Close"
+          >
             <X />
           </Button>
         </CardAction>
       </CardHeader>
       <CardContent className="flex flex-col overflow-y-auto gap-2 px-3">
+        {/* A few attributes at a glance; all of them are under Attributes. */}
+        {previewAttributes.length > 0 && (
+          <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 px-2 text-sm">
+            {previewAttributes.map(([key, value]) => (
+              <Fragment key={key}>
+                <dt className="text-typography-secondary">{key}</dt>
+                <dd className="truncate text-right font-medium" title={value}>
+                  {value}
+                </dd>
+              </Fragment>
+            ))}
+          </dl>
+        )}
         {/* Node attributes */}
         <Collapsible
           open={isAttributeExpanded}
@@ -96,9 +128,6 @@ export default function NodeMetadata({
           </CollapsibleContent>
         </Collapsible>
       </CardContent>
-      <CardFooter>
-        <DeleteNodeButton node={node} onClose={onClose} />
-      </CardFooter>
     </Card>
   );
 }

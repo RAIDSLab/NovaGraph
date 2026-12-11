@@ -1,8 +1,4 @@
-import {
-  edgeKey,
-  resolveLabel,
-  resolveLabels,
-} from "../build-label-to-id";
+import { edgeKey, resolveLabel, resolveLabels } from "../build-label-to-id";
 import type { SliceContext, SliceStep } from "../types";
 
 export function pathHopSteps(
@@ -81,6 +77,32 @@ export function componentSteps(
     }))
     .filter((s) => s.nodes.length > 0)
     .map((s, i) => ({ ...s, index: i }));
+}
+
+/** One step per community id, using Cosmograph-aligned membership. */
+export function membershipSteps(
+  membership: ArrayLike<number>,
+  nodeIds: string[],
+  labelPrefix: string
+): SliceStep[] {
+  const groups = new Map<number, string[]>();
+  const n = Math.min(membership.length, nodeIds.length);
+  for (let i = 0; i < n; i++) {
+    const id = membership[i];
+    const bucket = groups.get(id);
+    if (bucket) bucket.push(nodeIds[i]);
+    else groups.set(id, [nodeIds[i]]);
+  }
+  return [...groups.keys()]
+    .sort((a, b) => a - b)
+    .map((id, index) => ({
+      index,
+      nodes: groups.get(id) ?? [],
+      edges: [] as string[],
+      label: `${labelPrefix} ${index}`,
+    }))
+    .filter((step) => step.nodes.length > 0)
+    .map((step, index) => ({ ...step, index }));
 }
 
 /** Convert a node-id path array into hop steps (consecutive pairs as edges). */

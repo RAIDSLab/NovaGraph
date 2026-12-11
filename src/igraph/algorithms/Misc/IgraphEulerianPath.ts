@@ -46,8 +46,10 @@ function _parseResult(
     colorMap: mapColorMapIds(colorMap, mapIdBack),
     data: {
       algorithm: data.algorithm,
-      start: mapLabelBack(data.start),
-      end: mapLabelBack(data.end),
+      hasPath: data.hasPath,
+      message: data.message,
+      start: data.hasPath ? mapLabelBack(data.start) : String(data.start),
+      end: data.hasPath ? mapLabelBack(data.end) : String(data.end),
       path,
     },
   };

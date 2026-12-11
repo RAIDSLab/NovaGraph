@@ -72,7 +72,7 @@ export default function CreateNode({
   return (
     <>
       <Button
-        title="Create Node"
+        title="Create node"
         variant="outline"
         data-guide="create-node"
         onClick={openDialog}

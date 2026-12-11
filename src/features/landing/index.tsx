@@ -10,9 +10,11 @@ import SeparatorOnScroll from "./separator-on-scroll";
 import Teams from "./sections/teams";
 import ScrollCarousel from "./sections/features";
 import HowItWorks from "./sections/how-it-works";
+import Copilot from "./sections/copilot";
 import CTA from "./sections/cta";
 import Footer from "./sections/footer";
 import ScrollUp from "./scroll-up";
+import { scrollToSection } from "./sections/header/navbar/sections";
 
 // Assets to preload
 const ASSETS = [
@@ -66,6 +68,24 @@ export default function Home() {
     loadAll();
   }, []);
 
+  // Images that load after the pins are measured (the partner logos are not
+  // preloaded) move every section below them, so measure the pins again.
+  // A link such as /#teams is followed only once the page has rendered.
+  useEffect(() => {
+    if (!isLoaded) return;
+    const refresh = () => ScrollTrigger.refresh();
+    const pending = Array.from(document.images).filter((img) => !img.complete);
+    pending.forEach((img) => img.addEventListener("load", refresh));
+    const hash = window.location.hash.slice(1);
+    const timer = hash
+      ? window.setTimeout(() => scrollToSection(hash), 100)
+      : 0;
+    return () => {
+      pending.forEach((img) => img.removeEventListener("load", refresh));
+      window.clearTimeout(timer);
+    };
+  }, [isLoaded]);
+
   if (!isLoaded) {
     return (
       <div className="loading-overlay fixed inset-0 z-[9999] grid place-items-center bg-black text-white transition-opacity">
@@ -84,6 +104,8 @@ export default function Home() {
       <ScrollCarousel />
       <SeparatorOnScroll />
       <HowItWorks />
+      <SeparatorOnScroll />
+      <Copilot />
       <SeparatorOnScroll />
       <CTA />
       <Footer />
