@@ -145,9 +145,48 @@ export function errorCodeForStatus(status: number): AiErrorCode {
 }
 
 /**
+ * The first complete JSON object in `text` from `start`, or null. Braces
+ * inside strings do not count.
+ */
+function firstObject(text: string, start: number): string | null {
+  let depth = 0;
+  let inString = false;
+  for (let i = start; i < text.length; i++) {
+    const c = text[i];
+    if (inString) {
+      if (c === "\\") i++;
+      else if (c === '"') inString = false;
+    } else if (c === '"') inString = true;
+    else if (c === "{") depth++;
+    else if (c === "}" && --depth === 0) return text.slice(start, i + 1);
+  }
+  return null;
+}
+
+const parseObject = (json: string | null): unknown => {
+  if (json === null) return undefined;
+  try {
+    return JSON.parse(json);
+  } catch {
+    return undefined;
+  }
+};
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+const CALL_KEYS = new Set(["tool", "name", "input", "arguments", "parameters"]);
+
+/**
  * Some models answer with the call written out as JSON instead of using the
  * tool-call channel. Accept `{"tool": name, "input": {...}}` (and the common
  * `name` / `arguments` spelling) when the name is one of ours.
+ *
+ * When the text as a whole is not valid JSON, the first complete object is
+ * read instead. That covers text after the call that holds a brace, and
+ * `input` closed too early, which puts its last fields beside it and leaves
+ * a stray `}` at the end: those fields go back into the input (a field the
+ * input has already wins). Valid JSON is taken as written.
  */
 export function parseJsonToolCall(
   text: string,
@@ -156,23 +195,23 @@ export function parseJsonToolCall(
   const start = text.indexOf("{");
   const end = text.lastIndexOf("}");
   if (start < 0 || end <= start) return null;
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(text.slice(start, end + 1));
-  } catch {
-    return null;
-  }
-  if (typeof parsed !== "object" || parsed === null) return null;
-  const record = parsed as Record<string, unknown>;
-  const name = record.tool ?? record.name;
+  let parsed = parseObject(text.slice(start, end + 1));
+  const repaired = parsed === undefined;
+  if (repaired) parsed = parseObject(firstObject(text, start));
+  if (!isRecord(parsed)) return null;
+  const name = parsed.tool ?? parsed.name;
   if (typeof name !== "string" || !toolNames.includes(name)) return null;
-  let input = record.input ?? record.arguments ?? record.parameters ?? {};
+  let input = parsed.input ?? parsed.arguments ?? parsed.parameters ?? {};
   if (typeof input === "string") {
     try {
       input = JSON.parse(input);
     } catch {
       return null;
     }
+  }
+  if (repaired && isRecord(input)) {
+    const stray = Object.entries(parsed).filter(([key]) => !CALL_KEYS.has(key));
+    if (stray.length) input = { ...Object.fromEntries(stray), ...input };
   }
   return { name, input };
 }
