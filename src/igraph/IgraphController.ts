@@ -483,8 +483,8 @@ export class IgraphController {
    * thread, for algorithms that run outside igraph (generated ones). Node
    * index i is igraph vertex i; `cosmographIndex` maps it to the store.
    * With `edgeTables`, only those relationship tables and the nodes of
-   * their node tables. An edge without a weight counts 1.0 (igraph's own
-   * runs count it 0). Cached until the graph or its direction changes.
+   * their node tables. An edge without a weight counts 1.0, as in
+   * igraph's own runs. Cached until the graph or its direction changes.
    */
   customAlgorithmGraph(
     edgeTables?: readonly string[]
