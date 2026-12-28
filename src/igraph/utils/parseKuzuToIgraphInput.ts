@@ -16,12 +16,12 @@ export function parseKuzuToIgraphInput(
   options: {
     /**
      * Weight of an edge without a numeric `weight` once some edge has one.
-     * igraph's own runs keep 0; generated algorithms are told 1.0.
+     * Defaults to 1, for igraph's own runs and generated algorithms alike.
      */
     missingWeight?: number;
   } = {}
 ): KuzuToIgraphParseResult {
-  const missingWeight = options.missingWeight ?? 0;
+  const missingWeight = options.missingWeight ?? 1;
   if (nodes.length > 0x80000000) {
     throw new Error(
       "Vertex ID exceeds 32-bit signed range expected by igraph 32 bit (WASM)."
@@ -275,17 +275,17 @@ export function toCompactTopology(
           ? raw.valueOf()
           : Number.NaN;
     if (Number.isFinite(value)) {
-      weight ??= new Float64Array(edgeCount);
+      weight ??= new Float64Array(edgeCount).fill(1);
       weight[i] = value;
     } else {
       nonNumericWeights.note(
-        `[KuzuToIgraphParsing] Non-numeric weight at edge ${i} (${edge.source} -> ${edge.target}); treated as 0.`
+        `[KuzuToIgraphParsing] Non-numeric weight at edge ${i} (${edge.source} -> ${edge.target}); treated as 1.`
       );
     }
   }
   nonNumericWeights.finish(
     (total) =>
-      `[KuzuToIgraphParsing] ${total} non-numeric weights were treated as 0.`
+      `[KuzuToIgraphParsing] ${total} non-numeric weights were treated as 1.`
   );
 
   return {
